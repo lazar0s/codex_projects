@@ -1,15 +1,18 @@
-import type { ReactNode } from 'react';
+import type { ReactNode } from "react";
 import {
   Cloud,
+  Download,
   ListMusic,
   Music2,
   Play,
   RefreshCw,
   SlidersHorizontal,
   WifiOff,
-} from 'lucide-react';
-import type { Route } from '../hooks/useHashRoute';
-import type { AppSettings, Band } from '../types/models';
+  X,
+} from "lucide-react";
+import { usePwaUpdate } from "../hooks/usePwaUpdate";
+import type { Route } from "../hooks/useHashRoute";
+import type { AppSettings, Band } from "../types/models";
 
 interface LayoutProps {
   route: Route;
@@ -34,11 +37,15 @@ export function Layout({
   quickStageSetlistId,
   children,
 }: LayoutProps) {
-  const isSetlistsActive = route.view === 'setlists' || route.view === 'setlist-detail';
+  const isSetlistsActive =
+    route.view === "setlists" || route.view === "setlist-detail";
   const isSongsActive =
-    route.view === 'songs' || route.view === 'song-edit' || route.view === 'song-new';
-  const isSyncActive = route.view === 'sync';
-  const isSettingsActive = route.view === 'settings';
+    route.view === "songs" ||
+    route.view === "song-edit" ||
+    route.view === "song-new";
+  const isSyncActive = route.view === "sync";
+  const isSettingsActive = route.view === "settings";
+  const pwaUpdate = usePwaUpdate();
 
   const navItems: Array<{
     id: string;
@@ -49,33 +56,36 @@ export function Layout({
     badge?: number;
   }> = [
     {
-      id: 'setlists',
-      label: 'Setlists',
+      id: "setlists",
+      label: "Setlists",
       icon: ListMusic,
       active: isSetlistsActive,
-      onClick: () => navigate({ view: 'setlists' }),
+      onClick: () => navigate({ view: "setlists" }),
     },
     {
-      id: 'songs',
-      label: 'Songs',
+      id: "songs",
+      label: "Songs",
       icon: Music2,
       active: isSongsActive,
-      onClick: () => navigate({ view: 'songs' }),
+      onClick: () => navigate({ view: "songs" }),
     },
     {
-      id: 'sync',
-      label: 'Band & Sync',
+      id: "sync",
+      label: "Band & Sync",
       icon: Cloud,
       active: isSyncActive,
-      onClick: () => navigate({ view: 'sync' }),
-      badge: settings.showSyncBadges && pendingSyncCount > 0 ? pendingSyncCount : undefined,
+      onClick: () => navigate({ view: "sync" }),
+      badge:
+        settings.showSyncBadges && pendingSyncCount > 0
+          ? pendingSyncCount
+          : undefined,
     },
     {
-      id: 'settings',
-      label: 'Settings',
+      id: "settings",
+      label: "Settings",
       icon: SlidersHorizontal,
       active: isSettingsActive,
-      onClick: () => navigate({ view: 'settings' }),
+      onClick: () => navigate({ view: "settings" }),
     },
   ];
 
@@ -88,9 +98,13 @@ export function Layout({
             <Music2 className="h-5 w-5 text-amber-400" />
           </div>
           <div>
-            <div className="text-sm font-bold tracking-tight text-white">Setlist Studio</div>
+            <div className="text-sm font-bold tracking-tight text-white">
+              Setlist Studio
+            </div>
             {settings.showHelperText && (
-              <div className="text-[11px] text-slate-400">Local-First Stage App</div>
+              <div className="text-[11px] text-slate-400">
+                Local-First Stage App
+              </div>
             )}
           </div>
         </div>
@@ -129,8 +143,8 @@ export function Layout({
                 onClick={item.onClick}
                 className={`w-full flex items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors cursor-pointer ${
                   item.active
-                    ? 'bg-amber-500/14 text-amber-300 border border-amber-400/25'
-                    : 'text-slate-300 hover:bg-white/5 hover:text-white border border-transparent'
+                    ? "bg-amber-500/14 text-amber-300 border border-amber-400/25"
+                    : "text-slate-300 hover:bg-white/5 hover:text-white border border-transparent"
                 }`}
               >
                 <span className="flex items-center gap-3">
@@ -154,7 +168,7 @@ export function Layout({
               <button
                 onClick={() =>
                   navigate({
-                    view: 'stage-setlist',
+                    view: "stage-setlist",
                     setlistId: quickStageSetlistId,
                   })
                 }
@@ -180,7 +194,7 @@ export function Layout({
                   )}
                 </span>
                 <button
-                  onClick={() => navigate({ view: 'sync' })}
+                  onClick={() => navigate({ view: "sync" })}
                   className="flex items-center gap-1 text-slate-400 hover:text-amber-300 cursor-pointer"
                   title="Open Band & Sync Hub"
                 >
@@ -211,7 +225,7 @@ export function Layout({
               <button
                 onClick={() =>
                   navigate({
-                    view: 'stage-setlist',
+                    view: "stage-setlist",
                     setlistId: quickStageSetlistId,
                   })
                 }
@@ -224,6 +238,36 @@ export function Layout({
           </div>
         </header>
 
+        {pwaUpdate.updateAvailable && (
+          <div
+            role="status"
+            className="no-print flex flex-wrap items-center justify-between gap-2 border-b border-amber-400/25 bg-amber-500/12 px-4 py-2 text-xs text-amber-200"
+          >
+            <span className="flex items-center gap-2 font-medium">
+              <Download className="h-3.5 w-3.5 text-amber-400 shrink-0" />A new
+              version of Setlist Studio is ready to install between sets.
+            </span>
+            <div className="flex items-center gap-2 ml-auto">
+              <button
+                type="button"
+                disabled={pwaUpdate.updating}
+                onClick={pwaUpdate.applyUpdate}
+                className="rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 px-3 py-1 text-xs font-bold text-slate-950 cursor-pointer"
+              >
+                {pwaUpdate.updating ? "Updating..." : "Reload to Update"}
+              </button>
+              <button
+                type="button"
+                onClick={pwaUpdate.dismissUpdate}
+                aria-label="Dismiss update banner"
+                className="rounded-lg p-1 text-amber-200/80 hover:bg-white/10 hover:text-white cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
         <main className="flex-1 overflow-y-auto pb-20 md:pb-0">{children}</main>
 
         {/* Mobile Bottom Navigation */}
@@ -235,7 +279,7 @@ export function Layout({
                 key={item.id}
                 onClick={item.onClick}
                 className={`relative flex flex-col items-center gap-1 px-3 py-1 text-[11px] font-medium ${
-                  item.active ? 'text-amber-400' : 'text-slate-400'
+                  item.active ? "text-amber-400" : "text-slate-400"
                 }`}
               >
                 <Icon className="h-5 w-5" />

@@ -1,32 +1,36 @@
-import { DeleteProvider } from './components/DeleteProvider';
+import { DeleteProvider } from "./components/DeleteProvider";
 import {
   checkpoint,
   playableQueue,
   readSession,
   resolveSession,
   type Session,
-} from './lib/performance';
-import type { Route } from './hooks/useHashRoute';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useLiveQuery } from 'dexie-react-hooks';
-import { db } from './db/database';
-import { seedDatabaseIfEmpty } from './db/seed';
-import { updateSettings } from './db/repository';
-import { Layout } from './components/Layout';
-import { ShareImportModal } from './components/ShareImportModal';
-import { ToastContainer, type ToastMessage } from './components/Toast';
-import { useHashRoute } from './hooks/useHashRoute';
-import { SongLibraryView } from './features/songs/SongLibraryView';
-import { SongEditorView } from './features/songs/SongEditorView';
-import { SetlistListView } from './features/setlists/SetlistListView';
-import { SetlistDetailView } from './features/setlists/SetlistDetailView';
-import { StageView } from './features/stage/StageView';
-import { BandSyncView } from './features/sync/BandSyncView';
-import { SettingsView } from './features/settings/SettingsView';
-import { applyThemeToDocument } from './lib/theme';
-import { decodeShareLink, importBundleIntoDb } from './sync/bundleSync';
-import type { BandShareBundle } from './sync/types';
-import { DEFAULT_PEDAL_MAPPING, DEFAULT_SETTINGS, type AppSettings } from './types/models';
+} from "./lib/performance";
+import type { Route } from "./hooks/useHashRoute";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useLiveQuery } from "dexie-react-hooks";
+import { db } from "./db/database";
+import { seedDatabaseIfEmpty } from "./db/seed";
+import { updateSettings } from "./db/repository";
+import { Layout } from "./components/Layout";
+import { ShareImportModal } from "./components/ShareImportModal";
+import { ToastContainer, type ToastMessage } from "./components/Toast";
+import { useHashRoute } from "./hooks/useHashRoute";
+import { SongLibraryView } from "./features/songs/SongLibraryView";
+import { SongEditorView } from "./features/songs/SongEditorView";
+import { SetlistListView } from "./features/setlists/SetlistListView";
+import { SetlistDetailView } from "./features/setlists/SetlistDetailView";
+import { StageView } from "./features/stage/StageView";
+import { BandSyncView } from "./features/sync/BandSyncView";
+import { SettingsView } from "./features/settings/SettingsView";
+import { applyThemeToDocument } from "./lib/theme";
+import { decodeShareLink, importBundleIntoDb } from "./sync/bundleSync";
+import type { BandShareBundle } from "./sync/types";
+import {
+  DEFAULT_PEDAL_MAPPING,
+  DEFAULT_SETTINGS,
+  type AppSettings,
+} from "./types/models";
 
 export default function App() {
   const [startingError, setStartingError] = useState(false);
@@ -34,14 +38,15 @@ export default function App() {
   const [offer, setOffer] = useState(() => {
     const saved = readSession();
     const hash = window.location.hash;
-    if (!hash || hash === '#/' || hash === '#/setlists') return saved;
-    if (!saved || !hash.startsWith('#/stage/')) return null;
+    if (!hash || hash === "#/" || hash === "#/setlists") return saved;
+    if (!saved || !hash.startsWith("#/stage/")) return null;
     const url = new URL(hash.slice(1), location.origin);
     return (
       saved.itemId
-        ? url.searchParams.get('itemId') === saved.itemId &&
-          url.pathname === '/stage/setlist/' + encodeURIComponent(saved.setlistId ?? '')
-        : url.pathname === '/stage/song/' + encodeURIComponent(saved.songId)
+        ? url.searchParams.get("itemId") === saved.itemId &&
+          url.pathname ===
+            "/stage/setlist/" + encodeURIComponent(saved.setlistId ?? "")
+        : url.pathname === "/stage/song/" + encodeURIComponent(saved.songId)
     )
       ? saved
       : null;
@@ -49,12 +54,18 @@ export default function App() {
   const [recovery, setRecovery] = useState<Session>();
   const [ready, setReady] = useState(false);
   const [isOnline, setIsOnline] = useState(() =>
-    typeof navigator !== 'undefined' ? navigator.onLine : true,
+    typeof navigator !== "undefined" ? navigator.onLine : true,
   );
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
-  const [pendingImportBundle, setPendingImportBundle] = useState<BandShareBundle | null>(null);
+  const [pendingImportBundle, setPendingImportBundle] =
+    useState<BandShareBundle | null>(null);
 
-  const { route, sharePayload, navigate: changeRoute, clearSharePayload } = useHashRoute();
+  const {
+    route,
+    sharePayload,
+    navigate: changeRoute,
+    clearSharePayload,
+  } = useHashRoute();
 
   const loadedSongs = useLiveQuery(() => db.songs.toArray(), []);
   const rawSongs = loadedSongs ?? [];
@@ -63,13 +74,16 @@ export default function App() {
   const loadedBands = useLiveQuery(() => db.bands.toArray(), []);
   const rawBands = loadedBands ?? [];
   const outbox = useLiveQuery(() => db.syncOutbox.toArray(), [], []);
-  const settingsRecord = useLiveQuery(() => db.settings.get('singleton'), []);
+  const settingsRecord = useLiveQuery(
+    async () => (await db.settings.get("singleton")) ?? null,
+    [],
+  );
 
   // Safely merge with DEFAULT_SETTINGS so upgraded IndexedDB records get all new fields
   const settings = useMemo<AppSettings>(
     () => ({
       ...DEFAULT_SETTINGS,
-      ...settingsRecord,
+      ...(settingsRecord ?? {}),
       pedalMapping: {
         ...DEFAULT_PEDAL_MAPPING,
         ...settingsRecord?.pedalMapping,
@@ -82,7 +96,7 @@ export default function App() {
   useEffect(() => {
     showToastPopupsRef.current = settings.showToastPopups;
     if (!settings.showToastPopups) {
-      setToasts((prev) => prev.filter((t) => t.tone === 'error'));
+      setToasts((prev) => prev.filter((t) => t.tone === "error"));
     }
   }, [settings.showToastPopups]);
 
@@ -90,15 +104,18 @@ export default function App() {
     applyThemeToDocument(settings);
   }, [settings]);
 
-  const notify = useCallback((text: string, tone: 'success' | 'info' | 'error' = 'info') => {
-    if (!showToastPopupsRef.current && tone !== 'error') return;
-    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    setToasts((prev) => [...prev.slice(-3), { id, text, tone }]);
-    if (tone === 'error') return;
-    window.setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3600);
-  }, []);
+  const notify = useCallback(
+    (text: string, tone: "success" | "info" | "error" = "info") => {
+      if (!showToastPopupsRef.current && tone !== "error") return;
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      setToasts((prev) => [...prev.slice(-3), { id, text, tone }]);
+      if (tone === "error") return;
+      window.setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 3600);
+    },
+    [],
+  );
 
   useEffect(() => {
     let active = true;
@@ -107,7 +124,7 @@ export default function App() {
         if (active) setReady(true);
       })
       .catch((err) => {
-        console.error('Failed to initialize IndexedDB:', err);
+        console.error("Failed to initialize IndexedDB:", err);
         if (active) setStartingError(true);
         if (active) setReady(true);
       });
@@ -119,11 +136,11 @@ export default function App() {
   useEffect(() => {
     const onOnline = () => setIsOnline(true);
     const onOffline = () => setIsOnline(false);
-    window.addEventListener('online', onOnline);
-    window.addEventListener('offline', onOffline);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
     return () => {
-      window.removeEventListener('online', onOnline);
-      window.removeEventListener('offline', onOffline);
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
     };
   }, []);
 
@@ -133,23 +150,32 @@ export default function App() {
       const bundle = decodeShareLink(sharePayload);
       setPendingImportBundle(bundle);
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Invalid share link.', 'error');
+      notify(
+        err instanceof Error ? err.message : "Invalid share link.",
+        "error",
+      );
       clearSharePayload();
     }
   }, [sharePayload, notify, clearSharePayload]);
 
-  const songs = useMemo(() => rawSongs.filter((s) => s.deletedAt === null), [rawSongs]);
+  const songs = useMemo(
+    () => rawSongs.filter((s) => s.deletedAt === null),
+    [rawSongs],
+  );
   const setlists = useMemo(
     () => rawSetlists.filter((sl) => sl.deletedAt === null),
     [rawSetlists],
   );
-  const bands = useMemo(() => rawBands.filter((b) => b.deletedAt === null), [rawBands]);
+  const bands = useMemo(
+    () => rawBands.filter((b) => b.deletedAt === null),
+    [rawBands],
+  );
 
   const quickStageSetlistId = useMemo(() => {
     const ids = new Set(songs.map((song) => song.id));
     return (
       setlists.find((sl) =>
-        sl.items.some((item) => item.type === 'song' && ids.has(item.songId)),
+        sl.items.some((item) => item.type === "song" && ids.has(item.songId)),
       )?.id ?? null
     );
   }, [setlists, songs]);
@@ -164,7 +190,7 @@ export default function App() {
       !ready ||
       !loadedSetlists ||
       !loadedSongs ||
-      route.view !== 'stage-setlist' ||
+      route.view !== "stage-setlist" ||
       route.itemId !== undefined
     )
       return;
@@ -174,10 +200,13 @@ export default function App() {
     );
     const id = queue[route.index ?? 0]?.item?.id;
     if (!missing && id)
-      changeRoute({ view: 'stage-setlist', setlistId: route.setlistId, itemId: id }, true);
+      changeRoute(
+        { view: "stage-setlist", setlistId: route.setlistId, itemId: id },
+        true,
+      );
   }, [route, ready, loadedSetlists, loadedSongs, setlists, songs, changeRoute]);
 
-  const onStage = route.view === 'stage-setlist' || route.view === 'stage-song';
+  const onStage = route.view === "stage-setlist" || route.view === "stage-song";
   const wasPerforming = useRef(false);
   useEffect(() => {
     if (wasPerforming.current && !onStage) {
@@ -189,20 +218,21 @@ export default function App() {
 
   const navigate = useCallback(
     (next: Route, replace = false) => {
-      if (next.view === 'stage-setlist' && !onStage) {
+      if (next.view === "stage-setlist" && !onStage) {
         const list = setlists.find((sl) => sl.id === next.setlistId);
         const { queue, missing } = playableQueue(list, songs);
         if (
           queue.length &&
           missing &&
           !window.confirm(
-            missing + ' missing song(s) will be skipped. Continue with available charts?',
+            missing +
+              " missing song(s) will be skipped. Continue with available charts?",
           )
         )
           return;
         const itemId = next.itemId ?? queue[next.index ?? 0]?.item?.id;
         if (!queue.length || !itemId) {
-          notify('No playable songs in this setlist.', 'error');
+          notify("No playable songs in this setlist.", "error");
           return;
         }
         changeRoute({ ...next, itemId }, replace);
@@ -213,7 +243,7 @@ export default function App() {
   );
 
   const handleImportBundle = async (
-    mode: import('./sync/types').ImportMode,
+    mode: import("./sync/types").ImportMode,
     preferences: boolean,
     revision: string,
   ) => {
@@ -229,12 +259,15 @@ export default function App() {
         `Imported: ${summary.songsAdded + summary.songsUpdated} song(s), ${
           summary.setlistsAdded + summary.setlistsUpdated
         } setlist(s).`,
-        'success',
+        "success",
       );
       setPendingImportBundle(null);
       clearSharePayload();
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Failed to import bundle.', 'error');
+      notify(
+        err instanceof Error ? err.message : "Failed to import bundle.",
+        "error",
+      );
     }
   };
 
@@ -242,18 +275,29 @@ export default function App() {
     return (
       <main className="p-8 text-center" role="alert">
         Could not open your local library.
-        <button className="block p-3 mx-auto text-amber-400" onClick={() => location.reload()}>
+        <button
+          className="block p-3 mx-auto text-amber-400"
+          onClick={() => location.reload()}
+        >
           Retry
         </button>
       </main>
     );
   }
-  if (!ready || !loadedSongs || !loadedSetlists || !loadedBands || !settingsRecord) {
+  if (
+    !ready ||
+    !loadedSongs ||
+    !loadedSetlists ||
+    !loadedBands ||
+    settingsRecord === undefined
+  ) {
     return (
       <div className="flex h-screen items-center justify-center bg-[#0b0e14] text-slate-300">
         <div className="text-center">
           <div className="mx-auto mb-3 h-8 w-8 rounded-full border-2 border-amber-400 border-t-transparent animate-spin" />
-          {settings.showHelperText && <p className="text-sm">Loading Setlist Studio...</p>}
+          {settings.showHelperText && (
+            <p className="text-sm">Loading Setlist Studio...</p>
+          )}
         </div>
       </div>
     );
@@ -262,15 +306,19 @@ export default function App() {
   if (offer && !sharePayload) {
     const state = resolveSession(offer, songs, setlists);
     const target: Route = offer.setlistId
-      ? { view: 'stage-setlist', setlistId: offer.setlistId, itemId: offer.itemId }
-      : { view: 'stage-song', songId: offer.songId };
+      ? {
+          view: "stage-setlist",
+          setlistId: offer.setlistId,
+          itemId: offer.itemId,
+        }
+      : { view: "stage-song", songId: offer.songId };
     const dismiss = () => {
       checkpoint(null);
       setOffer(null);
       changeRoute(
         offer.setlistId && setlists.some((s) => s.id === offer.setlistId)
-          ? { view: 'setlist-detail', setlistId: offer.setlistId }
-          : { view: 'songs' },
+          ? { view: "setlist-detail", setlistId: offer.setlistId }
+          : { view: "songs" },
         true,
       );
     };
@@ -280,31 +328,31 @@ export default function App() {
           <p className="text-sm text-amber-400">Interrupted performance</p>
           <h1 className="my-3 text-2xl font-bold">{offer.title}</h1>
           <p className="mb-6 text-slate-300">
-            {state === 'missing'
-              ? 'This chart is unavailable. Choose another song.'
-              : state === 'changed'
-                ? 'The chart changed. Open the latest version from the top.'
+            {state === "missing"
+              ? "This chart is unavailable. Choose another song."
+              : state === "changed"
+                ? "The chart changed. Open the latest version from the top."
                 : Math.round(100 * offer.progress) +
-                  '% read · Capo ' +
+                  "% read · Capo " +
                   offer.capo +
-                  ' · ' +
+                  " · " +
                   offer.speed.toFixed(2) +
-                  '× · Scrolling paused'}
+                  "× · Scrolling paused"}
           </p>
-          {state !== 'missing' && (
+          {state !== "missing" && (
             <button
               className="w-full bg-amber-400 text-slate-950 font-semibold rounded-xl p-3"
               onClick={() => {
-                setRecovery(state === 'ready' ? offer : undefined);
+                setRecovery(state === "ready" ? offer : undefined);
                 setOffer(null);
                 changeRoute(target, true);
               }}
             >
-              {state === 'ready' ? 'Resume Performance' : 'Open Latest Chart'}
+              {state === "ready" ? "Resume Performance" : "Open Latest Chart"}
             </button>
           )}
           <button className="w-full p-3 mt-2" onClick={dismiss}>
-            {state === 'missing' ? 'Choose Song' : 'Dismiss'}
+            {state === "missing" ? "Choose Song" : "Dismiss"}
           </button>
         </section>
       </main>
@@ -312,14 +360,15 @@ export default function App() {
   }
 
   // Fullscreen Stage Mode bypasses app shell
-  if (route.view === 'stage-setlist') {
+  if (route.view === "stage-setlist") {
     const setlist = setlists.find((sl) => sl.id === route.setlistId);
     return (
       <>
         <StageView
           key={JSON.stringify([route.setlistId, route.itemId, route.index])}
           recovery={
-            recovery?.itemId === route.itemId && recovery?.setlistId === route.setlistId
+            recovery?.itemId === route.itemId &&
+            recovery?.setlistId === route.setlistId
               ? recovery
               : undefined
           }
@@ -334,20 +383,24 @@ export default function App() {
         />
         <ToastContainer
           toasts={toasts}
-          onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
+          onDismiss={(id) =>
+            setToasts((prev) => prev.filter((t) => t.id !== id))
+          }
         />
       </>
     );
   }
 
-  if (route.view === 'stage-song') {
+  if (route.view === "stage-song") {
     const song = songs.find((s) => s.id === route.songId);
     return (
       <>
         <StageView
           key={route.songId}
           recovery={
-            recovery?.songId === route.songId && !recovery.setlistId ? recovery : undefined
+            recovery?.songId === route.songId && !recovery.setlistId
+              ? recovery
+              : undefined
           }
           mode="song"
           singleSong={song}
@@ -358,7 +411,9 @@ export default function App() {
         />
         <ToastContainer
           toasts={toasts}
-          onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
+          onDismiss={(id) =>
+            setToasts((prev) => prev.filter((t) => t.id !== id))
+          }
         />
       </>
     );
@@ -372,12 +427,14 @@ export default function App() {
           navigate={navigate}
           bands={bands}
           settings={settings}
-          onChangeBandFilter={(filter) => void updateSettings({ activeBandFilter: filter })}
+          onChangeBandFilter={(filter) =>
+            void updateSettings({ activeBandFilter: filter })
+          }
           pendingSyncCount={outbox.length}
           isOnline={isOnline}
           quickStageSetlistId={quickStageSetlistId}
         >
-          {route.view === 'songs' && (
+          {route.view === "songs" && (
             <SongLibraryView
               songs={songs}
               bands={bands}
@@ -387,7 +444,7 @@ export default function App() {
             />
           )}
 
-          {route.view === 'song-new' && (
+          {route.view === "song-new" && (
             <SongEditorView
               song={undefined}
               isNewDraft
@@ -398,7 +455,7 @@ export default function App() {
             />
           )}
 
-          {route.view === 'song-edit' && (
+          {route.view === "song-edit" && (
             <SongEditorView
               song={songs.find((s) => s.id === route.songId)}
               isNewlyCreated={route.isNew}
@@ -409,7 +466,7 @@ export default function App() {
             />
           )}
 
-          {route.view === 'setlists' && (
+          {route.view === "setlists" && (
             <SetlistListView
               setlists={setlists}
               songs={songs}
@@ -420,7 +477,7 @@ export default function App() {
             />
           )}
 
-          {route.view === 'setlist-detail' && (
+          {route.view === "setlist-detail" && (
             <SetlistDetailView
               setlist={setlists.find((sl) => sl.id === route.setlistId)}
               songs={songs}
@@ -431,7 +488,7 @@ export default function App() {
             />
           )}
 
-          {route.view === 'sync' && (
+          {route.view === "sync" && (
             <BandSyncView
               bands={bands}
               songs={songs}
@@ -443,7 +500,9 @@ export default function App() {
             />
           )}
 
-          {route.view === 'settings' && <SettingsView settings={settings} notify={notify} />}
+          {route.view === "settings" && (
+            <SettingsView settings={settings} notify={notify} />
+          )}
         </Layout>
       </DeleteProvider>
 
