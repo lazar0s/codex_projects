@@ -1,3 +1,6 @@
+import { searchableLyrics } from '../../lib/chordpro/parser';
+import { headerConflicts } from '../../lib/chordpro/converter';
+import { useDeleteItem } from '../../components/DeleteProvider';
 import { useMemo, useRef, useState, type DragEvent } from 'react';
 import {
   Clock,
@@ -17,13 +20,10 @@ import {
   LyricsFetcherModal,
   type LyricsApplyPayload,
 } from '../../components/LyricsFetcherModal';
-import {
-  exportSongToChordPro,
-  parseImportedChordProFile,
-} from '../../lib/chordpro/converter';
+import { exportSongToChordPro, parseImportedChordProFile } from '../../lib/chordpro/converter';
 import { formatDuration, slugifyFilename } from '../../lib/chordpro/format';
 import { normalizeForSearch } from '../../lib/greekText';
-import { duplicateSong, saveSong, softDeleteSong } from '../../db/repository';
+import { duplicateSong, saveSong } from '../../db/repository';
 import type { AppSettings, Band, Song } from '../../types/models';
 import type { Route } from '../../hooks/useHashRoute';
 
@@ -44,6 +44,7 @@ export function SongLibraryView({
   navigate,
   notify,
 }: SongLibraryViewProps) {
+  const deleteItem = useDeleteItem();
   const [query, setQuery] = useState('');
   const [keyFilter, setKeyFilter] = useState('all');
   const [tagFilter, setTagFilter] = useState('all');
@@ -73,6 +74,17 @@ export function SongLibraryView({
     return Array.from(set).sort();
   }, [workspaceSongs]);
 
+  const lyricText = useMemo(
+    () =>
+      new Map(
+        workspaceSongs.map((song) => [
+          song.id,
+          normalizeForSearch(searchableLyrics(song.content)),
+        ]),
+      ),
+    [workspaceSongs],
+  );
+
   const filteredSongs = useMemo(() => {
     const q = normalizeForSearch(query);
     return workspaceSongs
@@ -86,7 +98,7 @@ export function SongLibraryView({
           normalizeForSearch(song.title).includes(q) ||
           normalizeForSearch(song.artist).includes(q) ||
           song.tags.some((t) => normalizeForSearch(t).includes(q)) ||
-          normalizeForSearch(song.content).includes(q)
+          lyricText.get(song.id)?.includes(q)
         );
       })
       .sort((a, b) => {
@@ -103,7 +115,7 @@ export function SongLibraryView({
             return a.title.localeCompare(b.title);
         }
       });
-  }, [workspaceSongs, query, keyFilter, tagFilter, sortBy, settings.showSongTags]);
+  }, [workspaceSongs, lyricText, query, keyFilter, tagFilter, sortBy, settings.showSongTags]);
 
   const handleCreateSong = () => {
     navigate({ view: 'song-new' });
@@ -112,9 +124,7 @@ export function SongLibraryView({
   const handleImportFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
     const defaultBand =
-      activeBandFilter !== 'all' && activeBandFilter !== 'personal'
-        ? activeBandFilter
-        : null;
+      activeBandFilter !== 'all' && activeBandFilter !== 'personal' ? activeBandFilter : null;
     let importedCount = 0;
     let lastId: string | null = null;
 
@@ -134,10 +144,7 @@ export function SongLibraryView({
     }
 
     if (importedCount > 0) {
-      notify(
-        `Imported ${importedCount} song${importedCount > 1 ? 's' : ''}.`,
-        'success',
-      );
+      notify(`Imported ${importedCount} song${importedCount > 1 ? 's' : ''}.`, 'success');
       if (importedCount === 1 && lastId) {
         navigate({ view: 'song-edit', songId: lastId, isNew: true });
       }
@@ -151,6 +158,16 @@ export function SongLibraryView({
   };
 
   const handleExportSong = (song: Song) => {
+    const conflicting = headerConflicts(song);
+    if (
+      conflicting.length &&
+      !window.confirm(
+        'Chart and library differ for ' +
+          conflicting.join(', ') +
+          '. Export the library values?',
+      )
+    )
+      return;
     const text = exportSongToChordPro(song);
     const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -166,9 +183,7 @@ export function SongLibraryView({
 
   const handleCreateFromFetchedLyrics = async (payload: LyricsApplyPayload) => {
     const defaultBand =
-      activeBandFilter !== 'all' && activeBandFilter !== 'personal'
-        ? activeBandFilter
-        : null;
+      activeBandFilter !== 'all' && activeBandFilter !== 'personal' ? activeBandFilter : null;
     const created = await saveSong({
       bandId: defaultBand,
       title: payload.title || 'Untitled Song',
@@ -188,16 +203,7 @@ export function SongLibraryView({
     navigate({ view: 'song-edit', songId: created.id, isNew: true });
   };
 
-  const handleDeleteSong = async (song: Song) => {
-    if (
-      settings.confirmBeforeDelete &&
-      !window.confirm(`Delete "${song.title}"?`)
-    ) {
-      return;
-    }
-    await softDeleteSong(song.id);
-    notify(`Deleted "${song.title}".`, 'info');
-  };
+  const handleDeleteSong = (song: Song) => deleteItem('song', song, song.title);
 
   return (
     <div
@@ -215,8 +221,8 @@ export function SongLibraryView({
           <h1 className="text-2xl font-bold tracking-tight text-white">Song Library</h1>
           {settings.showHelperText && (
             <p className="text-sm text-slate-400 mt-0.5">
-              {filteredSongs.length} of {workspaceSongs.length} ChordPro songs • Drag &amp; drop{' '}
-              <code>.cho</code> / <code>.pro</code> / <code>.txt</code> to import
+              {filteredSongs.length} of {workspaceSongs.length} ChordPro songs • Drag &amp;
+              drop <code>.cho</code> / <code>.pro</code> / <code>.txt</code> to import
             </p>
           )}
         </div>
@@ -393,9 +399,7 @@ export function SongLibraryView({
                         {song.title}
                       </h3>
                       {settings.showArtistNames && song.artist && (
-                        <p className="text-xs text-slate-400 truncate mt-0.5">
-                          {song.artist}
-                        </p>
+                        <p className="text-xs text-slate-400 truncate mt-0.5">{song.artist}</p>
                       )}
                     </div>
                     <span className="shrink-0 rounded-lg bg-amber-500/15 border border-amber-400/25 px-2.5 py-1 font-mono text-xs font-bold text-amber-300">

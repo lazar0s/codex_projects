@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useRef, useEffect, useMemo, useState } from 'react';
 import {
   DndContext,
   PointerSensor,
@@ -38,13 +38,9 @@ import {
 } from 'lucide-react';
 import { generateId, saveSetlist } from '../../db/repository';
 import { formatDuration, slugifyFilename } from '../../lib/chordpro/format';
-import { computeCapoState } from '../../lib/chordpro/musicTheory';
+import { gigKey } from '../../lib/performance';
 import { normalizeForSearch } from '../../lib/greekText';
-import {
-  buildBundle,
-  downloadJsonFile,
-  encodeShareLink,
-} from '../../sync/bundleSync';
+import { buildBundle, downloadJsonFile, encodeShareLink } from '../../sync/bundleSync';
 import type {
   AppSettings,
   Band,
@@ -98,8 +94,9 @@ function SortableSetlistRow({
   onUpdateSongItem,
   onUpdateSection,
 }: SortableRowProps) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
-    useSortable({ id: item.id });
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable(
+    { id: item.id },
+  );
 
   const style = {
     transform: CSS.Transform.toString(transform),
@@ -142,8 +139,7 @@ function SortableSetlistRow({
                 onChange={(e) => {
                   const mins = parseInt(e.target.value, 10);
                   onUpdateSection({
-                    durationSec:
-                      Number.isNaN(mins) || mins <= 0 ? undefined : mins * 60,
+                    durationSec: Number.isNaN(mins) || mins <= 0 ? undefined : mins * 60,
                   });
                 }}
                 className="w-12 rounded-md border border-white/10 bg-[#121722] px-1.5 py-0.5 text-center text-xs text-white focus:outline-none"
@@ -169,9 +165,7 @@ function SortableSetlistRow({
     item.capoOverride !== undefined && item.capoOverride !== null
       ? item.capoOverride
       : (song?.capo ?? 0);
-  const capoState = song
-    ? computeCapoState(song.key, effectiveTranspose, effectiveCapo, 'auto')
-    : null;
+  const capoState = song ? gigKey({ song, item }, settings.accidentalPreference) : null;
 
   const showSubtitleRow =
     (settings.showArtistNames && Boolean(song?.artist)) ||
@@ -187,9 +181,7 @@ function SortableSetlistRow({
       }`}
     >
       <div
-        className={`flex items-center gap-2 px-3 ${
-          settings.compactCards ? 'py-2' : 'py-3'
-        }`}
+        className={`flex items-center gap-2 px-3 ${settings.compactCards ? 'py-2' : 'py-3'}`}
       >
         <button
           {...attributes}
@@ -306,9 +298,7 @@ function SortableSetlistRow({
             </label>
             <div className="flex items-center gap-2">
               <button
-                onClick={() =>
-                  onUpdateSongItem({ transposeOverride: effectiveTranspose - 1 })
-                }
+                onClick={() => onUpdateSongItem({ transposeOverride: effectiveTranspose - 1 })}
                 className="rounded-lg border border-white/10 bg-[#151c29] p-1.5 text-slate-200 hover:bg-white/10 cursor-pointer"
               >
                 <Minus className="h-3.5 w-3.5" />
@@ -318,9 +308,7 @@ function SortableSetlistRow({
                 <strong>{capoState?.soundingKey}</strong>
               </span>
               <button
-                onClick={() =>
-                  onUpdateSongItem({ transposeOverride: effectiveTranspose + 1 })
-                }
+                onClick={() => onUpdateSongItem({ transposeOverride: effectiveTranspose + 1 })}
                 className="rounded-lg border border-white/10 bg-[#151c29] p-1.5 text-slate-200 hover:bg-white/10 cursor-pointer"
               >
                 <Plus className="h-3.5 w-3.5" />
@@ -360,9 +348,7 @@ function SortableSetlistRow({
               <input
                 value={item.stageNote ?? ''}
                 onChange={(e) => onUpdateSongItem({ stageNote: e.target.value })}
-                placeholder={
-                  settings.showHelperText ? 'e.g. A cappella intro...' : ''
-                }
+                placeholder={settings.showHelperText ? 'e.g. A cappella intro...' : ''}
                 className="w-full rounded-lg border border-white/10 bg-[#151c29] px-2.5 py-1.5 text-xs text-white focus:border-amber-400/60 focus:outline-none"
               />
             </div>
@@ -416,9 +402,7 @@ export function SetlistDetailView({
   const usedSongIds = useMemo(
     () =>
       new Set(
-        items
-          .filter((i): i is SetlistSongItem => i.type === 'song')
-          .map((i) => i.songId),
+        items.filter((i): i is SetlistSongItem => i.type === 'song').map((i) => i.songId),
       ),
     [items],
   );
@@ -428,6 +412,7 @@ export function SetlistDetailView({
     [songs, usedSongIds],
   );
 
+  const lastWrite = useRef<Promise<boolean>>(Promise.resolve(true));
   const persist = async (next: {
     name?: string;
     venue?: string;
@@ -437,7 +422,7 @@ export function SetlistDetailView({
     items?: SetlistItem[];
   }) => {
     if (!setlist) return;
-    await saveSetlist({
+    lastWrite.current = saveSetlist({
       id: setlist.id,
       name: (next.name ?? name).trim() || 'Untitled Setlist',
       venue: next.venue ?? venue,
@@ -445,7 +430,14 @@ export function SetlistDetailView({
       bandId: (next.bandId ?? bandId) || null,
       notes: next.notes ?? notes,
       items: next.items ?? items,
-    });
+    }).then(
+      () => true,
+      () => {
+        notify('Setlist save failed. Retry before entering Stage Mode.', 'error');
+        return false;
+      },
+    );
+    await lastWrite.current;
   };
 
   const totals = useMemo(() => {
@@ -529,6 +521,14 @@ export function SetlistDetailView({
     const ids = new Set(items.filter((i) => i.type === 'song').map((i) => i.songId));
     const bundleSongs = songs.filter((s) => ids.has(s.id));
     const bundleBand = bandId ? bands.find((b) => b.id === bandId) : undefined;
+    if (
+      !window.confirm(
+        bundleBand
+          ? 'Export this setlist and charts with the band roster, emails and invite code?'
+          : 'Export this setlist with its charts and notes?',
+      )
+    )
+      return;
     const bundle = buildBundle({
       label: name,
       bands: bundleBand ? [bundleBand] : [],
@@ -540,6 +540,12 @@ export function SetlistDetailView({
   };
 
   const handleCopyShareLink = async () => {
+    if (
+      !window.confirm(
+        'Copy a link containing the setlist, charts and notes? Anyone with the link can read them. Band roster and preferences are excluded.',
+      )
+    )
+      return;
     const ids = new Set(items.filter((i) => i.type === 'song').map((i) => i.songId));
     const bundleSongs = songs.filter((s) => ids.has(s.id));
     const bundle = buildBundle({
@@ -574,6 +580,16 @@ export function SetlistDetailView({
     );
   });
 
+  const launch = async (itemId?: string) => {
+    if (!(await lastWrite.current)) {
+      await persist({});
+      if (!(await lastWrite.current)) return;
+    }
+    navigate({ view: 'stage-setlist', setlistId: setlist.id, itemId });
+  };
+  const missingCount = items.filter(
+    (row) => row.type === 'song' && !songMap.has(row.songId),
+  ).length;
   let runningSongIdx = 0;
 
   return (
@@ -591,9 +607,7 @@ export function SetlistDetailView({
             <h1 className="text-xl font-bold text-white">{name || 'Untitled Setlist'}</h1>
             <p className="text-xs text-slate-400">
               {totals.totalSongs} {totals.totalSongs === 1 ? 'song' : 'songs'}
-              {settings.showDurations
-                ? ` • ${formatDuration(totals.totalSec)}`
-                : ''}
+              {settings.showDurations ? ` • ${formatDuration(totals.totalSec)}` : ''}
             </p>
           </div>
         </div>
@@ -633,10 +647,8 @@ export function SetlistDetailView({
             Share
           </button>
           <button
-            onClick={() =>
-              navigate({ view: 'stage-setlist', setlistId: setlist.id, index: 0 })
-            }
-            disabled={totals.totalSongs === 0}
+            onClick={() => void launch()}
+            disabled={totals.totalSongs === missingCount}
             className="flex items-center gap-2 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-40 px-4 py-2 text-xs font-bold text-slate-950 cursor-pointer"
           >
             <Play className="h-3.5 w-3.5 fill-current" />
@@ -644,6 +656,16 @@ export function SetlistDetailView({
           </button>
         </div>
       </div>
+
+      {!!missingCount && (
+        <p
+          role="status"
+          className="mb-4 rounded-xl border border-amber-400/30 bg-amber-500/10 p-3 text-sm text-amber-300"
+        >
+          {missingCount} missing chart(s). Restore them from a backup or remove these rows
+          before the show. Stage Mode skips unavailable charts.
+        </p>
+      )}
 
       {/* Print Header */}
       <div className="print-only mb-4 pb-3 border-b-2 border-slate-900">
@@ -741,10 +763,7 @@ export function SetlistDetailView({
             <div className="mt-3 pt-3 border-t border-white/8 flex flex-wrap items-center gap-2 text-xs">
               <span className="text-slate-500 font-medium">Runtime:</span>
               {totals.setSubtotals.map((sub, i) => (
-                <span
-                  key={i}
-                  className="rounded-lg bg-white/5 px-2.5 py-1 text-slate-300"
-                >
+                <span key={i} className="rounded-lg bg-white/5 px-2.5 py-1 text-slate-300">
                   {sub.label}:{' '}
                   <strong className="text-white">{formatDuration(sub.durationSec)}</strong>{' '}
                   <span className="text-slate-500">({sub.count})</span>
@@ -784,10 +803,7 @@ export function SetlistDetailView({
         collisionDetection={closestCenter}
         onDragEnd={handleDragEnd}
       >
-        <SortableContext
-          items={items.map((i) => i.id)}
-          strategy={verticalListSortingStrategy}
-        >
+        <SortableContext items={items.map((i) => i.id)} strategy={verticalListSortingStrategy}>
           <div className="space-y-2">
             {items.map((item, idx) => {
               const currentSongIndex = runningSongIdx;
@@ -803,13 +819,7 @@ export function SetlistDetailView({
                   onToggleExpand={() =>
                     setExpandedId((prev) => (prev === item.id ? null : item.id))
                   }
-                  onLaunchSong={() =>
-                    navigate({
-                      view: 'stage-setlist',
-                      setlistId: setlist.id,
-                      index: currentSongIndex,
-                    })
-                  }
+                  onLaunchSong={() => void launch(item.id)}
                   isFirst={idx === 0}
                   isLast={idx === items.length - 1}
                   onMoveUp={() => {
@@ -899,16 +909,12 @@ export function SetlistDetailView({
                     className="w-full flex items-center justify-between rounded-xl px-3.5 py-2.5 text-left hover:bg-white/6 transition-colors cursor-pointer"
                   >
                     <div className="min-w-0">
-                      <div className="text-sm font-medium text-white truncate">
-                        {s.title}
-                      </div>
+                      <div className="text-sm font-medium text-white truncate">{s.title}</div>
                       {(settings.showArtistNames || settings.showDurations) && (
                         <div className="text-xs text-slate-400 truncate">
                           {[
                             settings.showArtistNames ? s.artist || 'Unknown' : '',
-                            settings.showDurations
-                              ? formatDuration(s.durationSec)
-                              : '',
+                            settings.showDurations ? formatDuration(s.durationSec) : '',
                           ]
                             .filter(Boolean)
                             .join(' • ')}

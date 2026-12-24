@@ -1,5 +1,5 @@
 import { db } from '../db/database';
-import { clearSyncedOutbox, updateSettings } from '../db/repository';
+import { updateSettings } from '../db/repository';
 import type { SyncOutboxEntry } from '../types/models';
 import type { SyncAdapter, SyncPullResult, SyncPushResult } from './types';
 
@@ -69,20 +69,69 @@ export class SyncEngine {
     try {
       const settings = await db.settings.get('singleton');
       const pushResult = await this.adapter.push(pendingEntries);
-      await clearSyncedOutbox(pushResult.syncedIds);
-
+      const accepted = new Set(pushResult.syncedIds);
+      const rejected = new Set(pushResult.failedIds);
       const pullResult = await this.adapter.pull(settings?.lastSyncedAt ?? null);
-      await db.transaction('rw', [db.songs, db.setlists, db.bands], async () => {
-        if (pullResult.bands.length) await db.bands.bulkPut(pullResult.bands);
-        if (pullResult.songs.length) await db.songs.bulkPut(pullResult.songs);
-        if (pullResult.setlists.length) await db.setlists.bulkPut(pullResult.setlists);
-      });
-
-      await updateSettings({ lastSyncedAt: pullResult.serverTimestamp });
+      await db.transaction(
+        'rw',
+        [db.songs, db.setlists, db.bands, db.syncOutbox, db.settings],
+        async () => {
+          for (const sent of pendingEntries) {
+            if (!accepted.has(sent.id) || rejected.has(sent.id)) continue;
+            const current = await db.syncOutbox.get(sent.id);
+            if (
+              !current ||
+              current.payloadVersion !== sent.payloadVersion ||
+              current.operation !== sent.operation
+            )
+              continue;
+            const table =
+              sent.entityType === 'song'
+                ? db.songs
+                : sent.entityType === 'setlist'
+                  ? db.setlists
+                  : db.bands;
+            const local = await table.get(sent.entityId);
+            if (local?.version !== sent.payloadVersion) continue;
+            await db.syncOutbox.delete(sent.id);
+            await table.update(sent.entityId, { syncStatus: 'synced' });
+          }
+          // Never allow a pull to erase a pending edit, deletion or a newer revision.
+          for (const [type, table, rows] of [
+            ['band', db.bands, pullResult.bands],
+            ['song', db.songs, pullResult.songs],
+            ['setlist', db.setlists, pullResult.setlists],
+          ] as const) {
+            for (const row of rows) {
+              const local = await table.get(row.id);
+              if (
+                await db.syncOutbox
+                  .where('[entityType+entityId]')
+                  .equals([type, row.id])
+                  .first()
+              )
+                continue;
+              if (
+                local &&
+                (local.version >= row.version ||
+                  Date.parse(local.updatedAt) > Date.parse(row.updatedAt))
+              )
+                continue;
+              const synced = { ...row, syncStatus: 'synced' as const };
+              if ('items' in synced) await db.setlists.put(synced);
+              else if ('content' in synced) await db.songs.put(synced);
+              else await db.bands.put(synced);
+            }
+          }
+          await updateSettings({ lastSyncedAt: pullResult.serverTimestamp });
+        },
+      );
       const remaining = await db.syncOutbox.count();
       return {
-        status: 'synced',
-        message: `Synced ${pushResult.syncedIds.length} change(s).`,
+        status: rejected.size ? 'error' : 'synced',
+        message: rejected.size
+          ? 'Some changes could not be uploaded. Retry sync.'
+          : `Synced ${accepted.size} change(s).`,
         pendingCount: remaining,
         syncedAt: pullResult.serverTimestamp,
       };

@@ -1,10 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import { Bluetooth, Footprints, Info, RotateCcw, Zap } from 'lucide-react';
 import { updateSettings } from '../db/repository';
-import {
-  formatKeyBadge,
-  type PedalDiagnosticEvent,
-} from '../hooks/useStageControls';
+import { formatKeyBadge, type PedalDiagnosticEvent } from '../hooks/useStageControls';
 import {
   detectThomannHardwareMode,
   EXTENDED_PEDAL_ACTION_LABELS,
@@ -41,14 +38,13 @@ export function FootswitchSettingsPanel({
 }: FootswitchSettingsPanelProps) {
   const [bindingSide, setBindingSide] = useState<'left' | 'right' | null>(null);
   const [localDiag, setLocalDiag] = useState<PedalDiagnosticEvent | null>(null);
-  const [flashSide, setFlashSide] = useState<'left' | 'right' | 'center' | null>(
-    null,
-  );
+  const [flashSide, setFlashSide] = useState<'left' | 'right' | 'center' | null>(null);
 
   const activeDiag = externalDiagnostic ?? localDiag;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     onRecordingChange?.(bindingSide !== null);
+    return () => onRecordingChange?.(false);
   }, [bindingSide, onRecordingChange]);
 
   // Flash visual pedal pads when an external stage diagnostic arrives
@@ -104,10 +100,10 @@ export function FootswitchSettingsPanel({
   }, [externalDiagnostic, bindingSide, settings]);
 
   // Custom Left/Right key capture
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!bindingSide) return;
 
-    const onCapture = (e: KeyboardEvent) => {
+    const onCapture = async (e: KeyboardEvent) => {
       e.preventDefault();
       e.stopPropagation();
       if (e.key === 'Escape') {
@@ -115,49 +111,48 @@ export function FootswitchSettingsPanel({
         return;
       }
       const norm = normalizePedalKey(e.key, e.code);
-      if (bindingSide === 'left') {
-        const next = [
-          norm,
-          ...settings.customLeftPedalKeys.filter((k) => k !== norm),
-        ].slice(0, 4);
-        void updateSettings({
-          pedalProfile: 'custom',
-          customLeftPedalKeys: next,
-        });
-      } else {
-        const next = [
-          norm,
-          ...settings.customRightPedalKeys.filter((k) => k !== norm),
-        ].slice(0, 4);
-        void updateSettings({
-          pedalProfile: 'custom',
-          customRightPedalKeys: next,
-        });
+      try {
+        if (bindingSide === 'left') {
+          const next = [norm, ...settings.customLeftPedalKeys.filter((k) => k !== norm)].slice(
+            0,
+            4,
+          );
+          await updateSettings({
+            pedalProfile: 'custom',
+            customLeftPedalKeys: next,
+          });
+        } else {
+          const next = [
+            norm,
+            ...settings.customRightPedalKeys.filter((k) => k !== norm),
+          ].slice(0, 4);
+          await updateSettings({
+            pedalProfile: 'custom',
+            customRightPedalKeys: next,
+          });
+        }
+        notify?.(
+          `Bound "${formatKeyBadge(norm)}" to ${bindingSide === 'left' ? 'Left' : 'Right'} Pedal.`,
+          'success',
+        );
+      } catch {
+        notify?.('Unable to save the pedal binding.', 'error');
       }
-      notify?.(
-        `Bound "${formatKeyBadge(norm)}" to ${bindingSide === 'left' ? 'Left' : 'Right'} Pedal.`,
-        'success',
-      );
       setBindingSide(null);
     };
 
     window.addEventListener('keydown', onCapture, { capture: true });
-    return () =>
-      window.removeEventListener('keydown', onCapture, { capture: true });
-  }, [
-    bindingSide,
-    settings.customLeftPedalKeys,
-    settings.customRightPedalKeys,
-    notify,
-  ]);
+    return () => window.removeEventListener('keydown', onCapture, { capture: true });
+  }, [bindingSide, settings.customLeftPedalKeys, settings.customRightPedalKeys, notify]);
 
   const patch = (next: Partial<Omit<AppSettings, 'id'>>) => {
-    void updateSettings(next);
+    void updateSettings(next).catch(() =>
+      notify?.('Unable to save the pedal configuration.', 'error'),
+    );
   };
 
   const activeProfile =
-    PEDAL_PROFILES.find((p) => p.id === settings.pedalProfile) ??
-    PEDAL_PROFILES[0];
+    PEDAL_PROFILES.find((p) => p.id === settings.pedalProfile) ?? PEDAL_PROFILES[0];
 
   const handleResetPedalDefaults = () => {
     patch({
@@ -235,11 +230,7 @@ export function FootswitchSettingsPanel({
             {settings.pedalLeftHoldAction !== 'none' && (
               <div className="text-[10px] text-amber-300/90 mt-0.5 truncate">
                 Hold:{' '}
-                {
-                  EXTENDED_PEDAL_ACTION_LABELS[settings.pedalLeftHoldAction].split(
-                    ' (',
-                  )[0]
-                }
+                {EXTENDED_PEDAL_ACTION_LABELS[settings.pedalLeftHoldAction].split(' (')[0]}
               </div>
             )}
           </div>
@@ -260,11 +251,7 @@ export function FootswitchSettingsPanel({
             {settings.pedalRightHoldAction !== 'none' && (
               <div className="text-[10px] text-amber-300/90 mt-0.5 truncate">
                 Hold:{' '}
-                {
-                  EXTENDED_PEDAL_ACTION_LABELS[settings.pedalRightHoldAction].split(
-                    ' (',
-                  )[0]
-                }
+                {EXTENDED_PEDAL_ACTION_LABELS[settings.pedalRightHoldAction].split(' (')[0]}
               </div>
             )}
           </div>
@@ -291,10 +278,9 @@ export function FootswitchSettingsPanel({
           Hardware Pedal Profile
         </label>
         <select
+          aria-label="Hardware pedal profile"
           value={settings.pedalProfile}
-          onChange={(e) =>
-            patch({ pedalProfile: e.target.value as PedalProfileId })
-          }
+          onChange={(e) => patch({ pedalProfile: e.target.value as PedalProfileId })}
           className="w-full rounded-xl border border-white/12 bg-[#151c29] px-3 py-2 text-xs text-white focus:outline-none"
         >
           {PEDAL_PROFILES.map((p) => (
@@ -329,9 +315,7 @@ export function FootswitchSettingsPanel({
             </div>
             <button
               type="button"
-              onClick={() =>
-                setBindingSide((prev) => (prev === 'left' ? null : 'left'))
-              }
+              onClick={() => setBindingSide((prev) => (prev === 'left' ? null : 'left'))}
               className={`rounded-lg px-3 py-1 text-xs font-semibold cursor-pointer ${
                 bindingSide === 'left'
                   ? 'bg-amber-400 text-slate-950 animate-pulse'
@@ -358,9 +342,7 @@ export function FootswitchSettingsPanel({
             </div>
             <button
               type="button"
-              onClick={() =>
-                setBindingSide((prev) => (prev === 'right' ? null : 'right'))
-              }
+              onClick={() => setBindingSide((prev) => (prev === 'right' ? null : 'right'))}
               className={`rounded-lg px-3 py-1 text-xs font-semibold cursor-pointer ${
                 bindingSide === 'right'
                   ? 'bg-amber-400 text-slate-950 animate-pulse'
@@ -380,9 +362,7 @@ export function FootswitchSettingsPanel({
             Left Pedal Actions
           </div>
           <div>
-            <label className="block text-[10px] text-slate-400 mb-1">
-              Single Tap
-            </label>
+            <label className="block text-[10px] text-slate-400 mb-1">Single Tap</label>
             <select
               value={settings.pedalLeftAction}
               onChange={(e) =>
@@ -398,9 +378,7 @@ export function FootswitchSettingsPanel({
             </select>
           </div>
           <div>
-            <label className="block text-[10px] text-slate-400 mb-1">
-              Long-Press (Hold)
-            </label>
+            <label className="block text-[10px] text-slate-400 mb-1">Long-Press (Hold)</label>
             <select
               value={settings.pedalLeftHoldAction}
               onChange={(e) =>
@@ -424,9 +402,7 @@ export function FootswitchSettingsPanel({
             Right Pedal Actions
           </div>
           <div>
-            <label className="block text-[10px] text-slate-400 mb-1">
-              Single Tap
-            </label>
+            <label className="block text-[10px] text-slate-400 mb-1">Single Tap</label>
             <select
               value={settings.pedalRightAction}
               onChange={(e) =>
@@ -442,9 +418,7 @@ export function FootswitchSettingsPanel({
             </select>
           </div>
           <div>
-            <label className="block text-[10px] text-slate-400 mb-1">
-              Long-Press (Hold)
-            </label>
+            <label className="block text-[10px] text-slate-400 mb-1">Long-Press (Hold)</label>
             <select
               value={settings.pedalRightHoldAction}
               onChange={(e) =>
@@ -470,10 +444,9 @@ export function FootswitchSettingsPanel({
           At Bottom / Top of Song (Smart Turn)
         </label>
         <select
+          aria-label="Song edge behavior"
           value={settings.pedalAtEdgeBehavior}
-          onChange={(e) =>
-            patch({ pedalAtEdgeBehavior: e.target.value as PedalEdgeBehavior })
-          }
+          onChange={(e) => patch({ pedalAtEdgeBehavior: e.target.value as PedalEdgeBehavior })}
           className="w-full rounded-lg border border-white/10 bg-[#121722] px-2.5 py-1.5 text-xs text-white focus:outline-none"
         >
           <option value="two-tap-advance">
@@ -493,9 +466,7 @@ export function FootswitchSettingsPanel({
         <div className="rounded-xl border border-white/10 bg-[#151c29] p-3">
           <div className="flex justify-between text-xs mb-1">
             <span className="text-slate-300">Scroll Step</span>
-            <span className="font-mono text-amber-300">
-              {settings.pedalScrollStepPct}%
-            </span>
+            <span className="font-mono text-amber-300">{settings.pedalScrollStepPct}%</span>
           </div>
           <input
             type="range"
@@ -503,9 +474,7 @@ export function FootswitchSettingsPanel({
             max={90}
             step={5}
             value={settings.pedalScrollStepPct}
-            onChange={(e) =>
-              patch({ pedalScrollStepPct: parseInt(e.target.value, 10) })
-            }
+            onChange={(e) => patch({ pedalScrollStepPct: parseInt(e.target.value, 10) })}
             className="w-full accent-amber-500"
           />
         </div>
@@ -513,9 +482,7 @@ export function FootswitchSettingsPanel({
         <div className="rounded-xl border border-white/10 bg-[#151c29] p-3">
           <div className="flex justify-between text-xs mb-1">
             <span className="text-slate-300">Debounce</span>
-            <span className="font-mono text-amber-300">
-              {settings.pedalDebounceMs}ms
-            </span>
+            <span className="font-mono text-amber-300">{settings.pedalDebounceMs}ms</span>
           </div>
           <input
             type="range"
@@ -523,9 +490,7 @@ export function FootswitchSettingsPanel({
             max={600}
             step={20}
             value={settings.pedalDebounceMs}
-            onChange={(e) =>
-              patch({ pedalDebounceMs: parseInt(e.target.value, 10) })
-            }
+            onChange={(e) => patch({ pedalDebounceMs: parseInt(e.target.value, 10) })}
             className="w-full accent-amber-500"
           />
         </div>
@@ -533,9 +498,7 @@ export function FootswitchSettingsPanel({
         <div className="rounded-xl border border-white/10 bg-[#151c29] p-3">
           <div className="flex justify-between text-xs mb-1">
             <span className="text-slate-300">Hold Time</span>
-            <span className="font-mono text-amber-300">
-              {settings.pedalHoldDurationMs}ms
-            </span>
+            <span className="font-mono text-amber-300">{settings.pedalHoldDurationMs}ms</span>
           </div>
           <input
             type="range"
@@ -543,9 +506,7 @@ export function FootswitchSettingsPanel({
             max={1200}
             step={50}
             value={settings.pedalHoldDurationMs}
-            onChange={(e) =>
-              patch({ pedalHoldDurationMs: parseInt(e.target.value, 10) })
-            }
+            onChange={(e) => patch({ pedalHoldDurationMs: parseInt(e.target.value, 10) })}
             className="w-full accent-amber-500"
           />
         </div>
@@ -572,9 +533,7 @@ export function FootswitchSettingsPanel({
 
         <button
           type="button"
-          onClick={() =>
-            patch({ pedalMouseClickMode: !settings.pedalMouseClickMode })
-          }
+          onClick={() => patch({ pedalMouseClickMode: !settings.pedalMouseClickMode })}
           className="w-full flex items-center justify-between rounded-xl border border-white/10 bg-[#151c29] px-3.5 py-2.5 text-xs cursor-pointer"
         >
           <span className="text-white font-medium">
@@ -587,14 +546,10 @@ export function FootswitchSettingsPanel({
 
         <button
           type="button"
-          onClick={() =>
-            patch({ showPedalHudFeedback: !settings.showPedalHudFeedback })
-          }
+          onClick={() => patch({ showPedalHudFeedback: !settings.showPedalHudFeedback })}
           className="w-full flex items-center justify-between rounded-xl border border-white/10 bg-[#151c29] px-3.5 py-2.5 text-xs cursor-pointer"
         >
-          <span className="text-white font-medium">
-            On-Stage Pedal Cue Indicator
-          </span>
+          <span className="text-white font-medium">On-Stage Pedal Cue Indicator</span>
           <span className="text-amber-300 font-semibold">
             {settings.showPedalHudFeedback ? 'On' : 'Off'}
           </span>
@@ -613,15 +568,15 @@ export function FootswitchSettingsPanel({
             <strong>“Thomann Pageturn”</strong> in Bluetooth settings.
           </div>
           <div>
-            • <strong>Switch Modes:</strong> Press <code>[Mode]</code> once for next
-            LED mode (double-press for previous). <em>Universal Auto</em> supports
-            Modes 1–4 simultaneously.
+            • <strong>Switch Modes:</strong> Press <code>[Mode]</code> once for next LED mode
+            (double-press for previous). <em>Universal Auto</em> supports Modes 1–4
+            simultaneously.
           </div>
           <div className="flex items-center gap-1">
             <Zap className="h-3 w-3 text-amber-400 shrink-0" />
             <span>
-              <strong>20-min Standby Wake:</strong> Pressing Left + Right together
-              wakes the pedal without accidentally jumping songs.
+              <strong>20-min Standby Wake:</strong> Pressing Left + Right together wakes the
+              pedal without accidentally jumping songs.
             </span>
           </div>
         </div>

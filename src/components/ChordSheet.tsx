@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import { ArrowDownToLine } from 'lucide-react';
 import {
   computeCapoState,
@@ -7,11 +7,7 @@ import {
   transposeChord,
 } from '../lib/chordpro/musicTheory';
 import { parseChordPro } from '../lib/chordpro/parser';
-import type {
-  AccidentalPreference,
-  DropMarkerStyle,
-  StageTheme,
-} from '../types/models';
+import type { AccidentalPreference, DropMarkerStyle, StageTheme } from '../types/models';
 
 export interface ChordSheetProps {
   content: string;
@@ -82,7 +78,7 @@ const THEME_CLASSES: Record<
   },
 };
 
-export function ChordSheet({
+export const ChordSheet = memo(function ChordSheet({
   content,
   originalKey = '',
   transposeSteps = 0,
@@ -135,7 +131,8 @@ export function ChordSheet({
     if (!showHelperText) return null;
     return (
       <div className={`text-sm italic ${styles.muted} ${className}`}>
-        Start typing ChordPro lyrics and chords (e.g. <code>[G]Amazing grace</code>) to see a live preview.
+        Start typing ChordPro lyrics and chords (e.g. <code>[G]Amazing grace</code>) to see a
+        live preview.
       </div>
     );
   }
@@ -188,11 +185,7 @@ export function ChordSheet({
                   ? 'border-l-2 border-sky-400/70 pl-4 py-1'
                   : ''
             }`}
-            style={
-              highlightChorus
-                ? { borderLeftColor: chorusBorderColor }
-                : undefined
-            }
+            style={highlightChorus ? { borderLeftColor: chorusBorderColor } : undefined}
           >
             {showSectionLabels && section.label && (
               <div className="mb-2 flex items-center gap-2">
@@ -252,16 +245,12 @@ export function ChordSheet({
                         data-drop-point="true"
                         data-drop-label={markerLabel}
                         className={`no-print my-2 flex items-center gap-2 select-none transition-opacity ${
-                          isTransparent
-                            ? 'opacity-20 hover:opacity-65'
-                            : 'opacity-85'
+                          isTransparent ? 'opacity-20 hover:opacity-65' : 'opacity-85'
                         }`}
                       >
                         <div
                           className={`flex-1 border-t border-dashed ${
-                            theme === 'daylight'
-                              ? 'border-sky-600/60'
-                              : 'border-sky-400/50'
+                            theme === 'daylight' ? 'border-sky-600/60' : 'border-sky-400/50'
                           }`}
                         />
                         <span
@@ -276,9 +265,7 @@ export function ChordSheet({
                         </span>
                         <div
                           className={`flex-1 border-t border-dashed ${
-                            theme === 'daylight'
-                              ? 'border-sky-600/60'
-                              : 'border-sky-400/50'
+                            theme === 'daylight' ? 'border-sky-600/60' : 'border-sky-400/50'
                           }`}
                         />
                       </div>
@@ -338,4 +325,4 @@ export function ChordSheet({
       })}
     </div>
   );
-}
+});

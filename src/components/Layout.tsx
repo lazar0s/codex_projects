@@ -68,10 +68,7 @@ export function Layout({
       icon: Cloud,
       active: isSyncActive,
       onClick: () => navigate({ view: 'sync' }),
-      badge:
-        settings.showSyncBadges && pendingSyncCount > 0
-          ? pendingSyncCount
-          : undefined,
+      badge: settings.showSyncBadges && pendingSyncCount > 0 ? pendingSyncCount : undefined,
     },
     {
       id: 'settings',
@@ -159,7 +156,6 @@ export function Layout({
                   navigate({
                     view: 'stage-setlist',
                     setlistId: quickStageSetlistId,
-                    index: 0,
                   })
                 }
                 className="w-full flex items-center justify-center gap-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-sm py-2.5 transition-colors cursor-pointer"
@@ -217,7 +213,6 @@ export function Layout({
                   navigate({
                     view: 'stage-setlist',
                     setlistId: quickStageSetlistId,
-                    index: 0,
                   })
                 }
                 className="flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950"

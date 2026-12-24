@@ -52,27 +52,25 @@ interface LyricsFetcherModalProps {
   notify: (text: string, tone?: 'success' | 'info' | 'error') => void;
 }
 
-const SOURCE_BADGES: Record<
-  LyricsCandidate['source'],
-  { label: string; className: string }
-> = {
-  'stixoi.info': {
-    label: 'stixoi.info',
-    className: 'bg-amber-500/15 text-amber-300 border-amber-400/30',
-  },
-  'greeklyrics.gr': {
-    label: 'greeklyrics.gr',
-    className: 'bg-sky-500/15 text-sky-300 border-sky-400/30',
-  },
-  lrclib: {
-    label: 'LRCLIB',
-    className: 'bg-emerald-500/15 text-emerald-300 border-emerald-400/30',
-  },
-  paste: {
-    label: 'Smart Paste',
-    className: 'bg-purple-500/15 text-purple-300 border-purple-400/30',
-  },
-};
+const SOURCE_BADGES: Record<LyricsCandidate['source'], { label: string; className: string }> =
+  {
+    'stixoi.info': {
+      label: 'stixoi.info',
+      className: 'bg-amber-500/15 text-amber-300 border-amber-400/30',
+    },
+    'greeklyrics.gr': {
+      label: 'greeklyrics.gr',
+      className: 'bg-sky-500/15 text-sky-300 border-sky-400/30',
+    },
+    lrclib: {
+      label: 'LRCLIB',
+      className: 'bg-emerald-500/15 text-emerald-300 border-emerald-400/30',
+    },
+    paste: {
+      label: 'Smart Paste',
+      className: 'bg-purple-500/15 text-purple-300 border-purple-400/30',
+    },
+  };
 
 export function LyricsFetcherModal({
   mode,
@@ -143,10 +141,7 @@ export function LyricsFetcherModal({
 
       setLoadingDetailId(candidate.id);
       try {
-        const detail = await fetchGreekLyricsDetail(
-          candidate.detailUrl,
-          lyricsProxyUrl,
-        );
+        const detail = await fetchGreekLyricsDetail(candidate.detailUrl, lyricsProxyUrl);
         setResolvedDetails((prev) => ({
           ...prev,
           [candidate.id]: {
@@ -184,11 +179,7 @@ export function LyricsFetcherModal({
       try {
         // Direct stixoi.info / greeklyrics.gr song URL paste support!
         if (isSupportedGreekSongUrl(q)) {
-          const song = await fetchGreekLyricsDetail(
-            q,
-            lyricsProxyUrl,
-            controller.signal,
-          );
+          const song = await fetchGreekLyricsDetail(q, lyricsProxyUrl, controller.signal);
           setResults([song]);
           setResolvedDetails((prev) => ({ ...prev, [song.id]: song }));
           setSelectedId(song.id);
@@ -206,6 +197,14 @@ export function LyricsFetcherModal({
                 setProxyOnline(res.proxyAvailable);
                 return { items: res.results, warns: res.warnings };
               },
+              () => ({
+                items: [],
+                warns: [
+                  navigator.onLine
+                    ? 'Greek lyrics source unavailable. Retry later.'
+                    : 'Offline. Use Smart Paste or try again when connected.',
+                ],
+              }),
             ),
           );
         }
@@ -250,9 +249,7 @@ export function LyricsFetcherModal({
         }
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
-        setWarnings([
-          err instanceof Error ? err.message : 'Lyrics search failed.',
-        ]);
+        setWarnings([err instanceof Error ? err.message : 'Lyrics search failed.']);
       } finally {
         if (!controller.signal.aborted) {
           setSearching(false);
@@ -300,15 +297,7 @@ export function LyricsFetcherModal({
       creditsNote: activeCandidate.creditsNote,
       includeDirectives: mode === 'create',
     });
-  }, [
-    activeTab,
-    pastedText,
-    pasteTitle,
-    pasteArtist,
-    currentKey,
-    mode,
-    activeCandidate,
-  ]);
+  }, [activeTab, pastedText, pasteTitle, pasteArtist, currentKey, mode, activeCandidate]);
 
   const externalUrls = useMemo(
     () => buildExternalGreekSearchUrls(query || pasteTitle),
@@ -359,8 +348,7 @@ export function LyricsFetcherModal({
           artist: activeCandidate.artist || initialArtist.trim(),
           chordPro: formattedPreview.chordPro,
           durationSec: activeCandidate.durationSec,
-          creditsNote:
-            activeCandidate.creditsNote || formattedPreview.detectedCreditsNote,
+          creditsNote: activeCandidate.creditsNote || formattedPreview.detectedCreditsNote,
           syncedLyrics: activeCandidate.syncedLyrics,
           applyMode,
           updateMetadata,
@@ -383,14 +371,12 @@ export function LyricsFetcherModal({
             </div>
             <div>
               <h2 className="text-base font-bold text-white">
-                {mode === 'create'
-                  ? 'Fetch Lyrics & Create Song'
-                  : 'Fetch & Format Lyrics'}
+                {mode === 'create' ? 'Fetch Lyrics & Create Song' : 'Fetch & Format Lyrics'}
               </h2>
               {showHelperText && (
                 <p className="text-xs text-slate-400">
-                  Greek (<code>stixoi.info</code>, <code>greeklyrics.gr</code>) + International (
-                  <code>LRCLIB</code>) + Greek-aware Smart Paste
+                  Greek (<code>stixoi.info</code>, <code>greeklyrics.gr</code>) + International
+                  (<code>LRCLIB</code>) + Greek-aware Smart Paste
                 </p>
               )}
             </div>
@@ -621,9 +607,7 @@ export function LyricsFetcherModal({
                           {item.subtitle || item.artist || 'Unknown artist'}
                         </div>
                         <div className="flex items-center gap-2 mt-1.5 text-[11px] text-slate-500">
-                          {item.durationSec && (
-                            <span>{formatDuration(item.durationSec)}</span>
-                          )}
+                          {item.durationSec && <span>{formatDuration(item.durationSec)}</span>}
                           {item.syncedLyrics && (
                             <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
                               Synced LRC
@@ -774,9 +758,7 @@ export function LyricsFetcherModal({
                   <button
                     onClick={() => setPreviewMode('rendered')}
                     className={`rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer ${
-                      previewMode === 'rendered'
-                        ? 'bg-white/12 text-white'
-                        : 'text-slate-400'
+                      previewMode === 'rendered' ? 'bg-white/12 text-white' : 'text-slate-400'
                     }`}
                   >
                     Sheet
@@ -784,9 +766,7 @@ export function LyricsFetcherModal({
                   <button
                     onClick={() => setPreviewMode('source')}
                     className={`rounded-lg px-2.5 py-1 text-[11px] font-medium cursor-pointer ${
-                      previewMode === 'source'
-                        ? 'bg-white/12 text-white'
-                        : 'text-slate-400'
+                      previewMode === 'source' ? 'bg-white/12 text-white' : 'text-slate-400'
                     }`}
                   >
                     ChordPro
@@ -821,8 +801,8 @@ export function LyricsFetcherModal({
                   <div className="flex flex-col items-center justify-center h-full text-slate-500 py-12 text-center">
                     <ClipboardPaste className="h-8 w-8 mb-2 opacity-40" />
                     <span className="text-xs">
-                      Paste Greek or English lyrics on the left to auto-detect verses,
-                      repeated refrains (<code>Ρεφρέν</code>), credits, and chords.
+                      Paste Greek or English lyrics on the left to auto-detect verses, repeated
+                      refrains (<code>Ρεφρέν</code>), credits, and chords.
                     </span>
                   </div>
                 )}

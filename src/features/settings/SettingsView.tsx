@@ -32,12 +32,7 @@ interface SettingsViewProps {
   notify: (text: string, tone?: 'success' | 'info' | 'error') => void;
 }
 
-type SettingsTab =
-  | 'declutter'
-  | 'song-parts'
-  | 'themes'
-  | 'typography'
-  | 'footswitch';
+type SettingsTab = 'declutter' | 'song-parts' | 'themes' | 'typography' | 'footswitch';
 
 const PREVIEW_SAMPLE_CHORDPRO = `{comment: Μουσική: Βασίλης Τσιτσάνης • Στίχοι: Αλέκος Γκούβερης}
 
@@ -66,13 +61,7 @@ interface ToggleRowProps {
   onChange: (next: boolean) => void;
 }
 
-function ToggleRow({
-  label,
-  description,
-  showHelperText,
-  checked,
-  onChange,
-}: ToggleRowProps) {
+function ToggleRow({ label, description, showHelperText, checked, onChange }: ToggleRowProps) {
   return (
     <button
       type="button"
@@ -107,18 +96,20 @@ interface ColorFieldProps {
 }
 
 function ColorField({ label, value, onChange }: ColorFieldProps) {
+  const [draft, setDraft] = useState<string | null>(null);
   return (
     <div className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#151c29] px-3.5 py-2.5">
       <span className="text-xs font-medium text-white">{label}</span>
       <div className="flex items-center gap-2">
         <input
           type="text"
-          value={value}
+          value={draft ?? value}
+          aria-label={label + ' hex color'}
+          onBlur={() => setDraft(null)}
           onChange={(e) => {
             const v = e.target.value;
-            if (/^#[0-9a-fA-F]{0,6}$/.test(v)) {
-              onChange(v);
-            }
+            setDraft(v);
+            if (/^#[0-9a-fA-F]{6}$/.test(v)) onChange(v);
           }}
           className="w-20 rounded-lg border border-white/10 bg-[#121722] px-2 py-1 font-mono text-xs text-slate-200 focus:outline-none"
         />
@@ -137,7 +128,7 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
   const [tab, setTab] = useState<SettingsTab>('declutter');
 
   const patch = (next: Partial<Omit<AppSettings, 'id'>>) => {
-    void updateSettings(next);
+    void updateSettings(next).catch(() => notify('Unable to save settings.', 'error'));
   };
 
   const applyPreset = (preset: ThemePresetDefinition) => {
@@ -228,7 +219,8 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
           <h1 className="text-2xl font-bold tracking-tight text-white">Settings</h1>
           {settings.showHelperText && (
             <p className="text-sm text-slate-400 mt-0.5">
-              Customize popups, helper text, visible song elements, themes, colors, and typography.
+              Customize popups, helper text, visible song elements, themes, colors, and
+              typography.
             </p>
           )}
         </div>
@@ -317,9 +309,7 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
 
               <div className="rounded-xl border border-white/10 bg-[#151c29] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <div className="text-sm font-medium text-white">
-                    After Saving a Song
-                  </div>
+                  <div className="text-sm font-medium text-white">After Saving a Song</div>
                   {settings.showHelperText && (
                     <div className="text-xs text-slate-400 mt-0.5">
                       Choose when saving returns automatically to the main Song Library.
@@ -330,8 +320,7 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
                   value={settings.returnToLibraryOnSave}
                   onChange={(e) =>
                     patch({
-                      returnToLibraryOnSave: e.target
-                        .value as SaveNavigationBehavior,
+                      returnToLibraryOnSave: e.target.value as SaveNavigationBehavior,
                     })
                   }
                   className="rounded-lg border border-white/12 bg-[#121722] px-3 py-1.5 text-xs text-white focus:outline-none"
@@ -543,9 +532,7 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
                           </div>
                           {active && <Check className="h-3.5 w-3.5 text-amber-400" />}
                         </div>
-                        <span className="text-xs font-semibold text-white">
-                          {preset.name}
-                        </span>
+                        <span className="text-xs font-semibold text-white">{preset.name}</span>
                       </button>
                     );
                   })}
@@ -566,30 +553,22 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
                   <ColorField
                     label="App Background"
                     value={settings.appBgColor}
-                    onChange={(hex) =>
-                      patch({ appBgColor: hex, themePreset: 'custom' })
-                    }
+                    onChange={(hex) => patch({ appBgColor: hex, themePreset: 'custom' })}
                   />
                   <ColorField
                     label="Cards & Panels"
                     value={settings.appSurfaceColor}
-                    onChange={(hex) =>
-                      patch({ appSurfaceColor: hex, themePreset: 'custom' })
-                    }
+                    onChange={(hex) => patch({ appSurfaceColor: hex, themePreset: 'custom' })}
                   />
                   <ColorField
                     label="Primary Text"
                     value={settings.appTextColor}
-                    onChange={(hex) =>
-                      patch({ appTextColor: hex, themePreset: 'custom' })
-                    }
+                    onChange={(hex) => patch({ appTextColor: hex, themePreset: 'custom' })}
                   />
                   <ColorField
                     label="Accent & Buttons"
                     value={settings.accentColor}
-                    onChange={(hex) =>
-                      patch({ accentColor: hex, themePreset: 'custom' })
-                    }
+                    onChange={(hex) => patch({ accentColor: hex, themePreset: 'custom' })}
                   />
                   <ColorField
                     label="Chord Symbols"
@@ -616,9 +595,7 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
                   </div>
                   <select
                     value={settings.stageTheme}
-                    onChange={(e) =>
-                      patch({ stageTheme: e.target.value as StageTheme })
-                    }
+                    onChange={(e) => patch({ stageTheme: e.target.value as StageTheme })}
                     className="rounded-lg border border-white/12 bg-[#151c29] px-3 py-1.5 text-xs text-white focus:outline-none"
                   >
                     <option value="oled">Pure OLED Black</option>
@@ -644,9 +621,7 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
                   </label>
                   <select
                     value={settings.uiFontFamily}
-                    onChange={(e) =>
-                      patch({ uiFontFamily: e.target.value as UiFontId })
-                    }
+                    onChange={(e) => patch({ uiFontFamily: e.target.value as UiFontId })}
                     className="w-full rounded-xl border border-white/10 bg-[#151c29] px-3 py-2 text-xs text-white focus:outline-none"
                   >
                     <option value="system">System Sans</option>
@@ -679,9 +654,7 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
                   </label>
                   <select
                     value={settings.chordFontFamily}
-                    onChange={(e) =>
-                      patch({ chordFontFamily: e.target.value as SheetFontId })
-                    }
+                    onChange={(e) => patch({ chordFontFamily: e.target.value as SheetFontId })}
                     className="w-full rounded-xl border border-white/10 bg-[#151c29] px-3 py-2 text-xs text-white focus:outline-none"
                   >
                     <option value="mono">Monospace (Default)</option>
@@ -737,9 +710,7 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
                   </label>
                   <select
                     value={settings.cornerStyle}
-                    onChange={(e) =>
-                      patch({ cornerStyle: e.target.value as CornerStyle })
-                    }
+                    onChange={(e) => patch({ cornerStyle: e.target.value as CornerStyle })}
                     className="w-full rounded-xl border border-white/10 bg-[#151c29] px-3 py-2 text-xs text-white focus:outline-none"
                   >
                     <option value="sharp">Sharp Studio</option>
@@ -764,18 +735,14 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
                     max={18}
                     step={1}
                     value={settings.uiBaseFontSize}
-                    onChange={(e) =>
-                      patch({ uiBaseFontSize: parseInt(e.target.value, 10) })
-                    }
+                    onChange={(e) => patch({ uiBaseFontSize: parseInt(e.target.value, 10) })}
                     className="w-full accent-amber-500"
                   />
                 </div>
 
                 <div className="rounded-xl border border-white/10 bg-[#151c29] p-3.5">
                   <div className="flex justify-between text-xs mb-1.5">
-                    <span className="text-slate-300 font-medium">
-                      Editor Source Size
-                    </span>
+                    <span className="text-slate-300 font-medium">Editor Source Size</span>
                     <span className="font-mono text-amber-300">
                       {settings.editorFontSize}px
                     </span>
@@ -786,18 +753,14 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
                     max={24}
                     step={1}
                     value={settings.editorFontSize}
-                    onChange={(e) =>
-                      patch({ editorFontSize: parseInt(e.target.value, 10) })
-                    }
+                    onChange={(e) => patch({ editorFontSize: parseInt(e.target.value, 10) })}
                     className="w-full accent-amber-500"
                   />
                 </div>
 
                 <div className="rounded-xl border border-white/10 bg-[#151c29] p-3.5">
                   <div className="flex justify-between text-xs mb-1.5">
-                    <span className="text-slate-300 font-medium">
-                      Preview Sheet Size
-                    </span>
+                    <span className="text-slate-300 font-medium">Preview Sheet Size</span>
                     <span className="font-mono text-amber-300">
                       {settings.previewFontSize}px
                     </span>
@@ -808,21 +771,15 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
                     max={28}
                     step={1}
                     value={settings.previewFontSize}
-                    onChange={(e) =>
-                      patch({ previewFontSize: parseInt(e.target.value, 10) })
-                    }
+                    onChange={(e) => patch({ previewFontSize: parseInt(e.target.value, 10) })}
                     className="w-full accent-amber-500"
                   />
                 </div>
 
                 <div className="rounded-xl border border-white/10 bg-[#151c29] p-3.5">
                   <div className="flex justify-between text-xs mb-1.5">
-                    <span className="text-slate-300 font-medium">
-                      Stage Lyrics Size
-                    </span>
-                    <span className="font-mono text-amber-300">
-                      {settings.fontSize}px
-                    </span>
+                    <span className="text-slate-300 font-medium">Stage Lyrics Size</span>
+                    <span className="font-mono text-amber-300">{settings.fontSize}px</span>
                   </div>
                   <input
                     type="range"
@@ -830,18 +787,14 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
                     max={48}
                     step={1}
                     value={settings.fontSize}
-                    onChange={(e) =>
-                      patch({ fontSize: parseInt(e.target.value, 10) })
-                    }
+                    onChange={(e) => patch({ fontSize: parseInt(e.target.value, 10) })}
                     className="w-full accent-amber-500"
                   />
                 </div>
 
                 <div className="rounded-xl border border-white/10 bg-[#151c29] p-3.5">
                   <div className="flex justify-between text-xs mb-1.5">
-                    <span className="text-slate-300 font-medium">
-                      Chord Size Ratio
-                    </span>
+                    <span className="text-slate-300 font-medium">Chord Size Ratio</span>
                     <span className="font-mono text-amber-300">
                       {Math.round(settings.chordFontScale * 100)}%
                     </span>
@@ -852,18 +805,14 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
                     max={1.25}
                     step={0.05}
                     value={settings.chordFontScale}
-                    onChange={(e) =>
-                      patch({ chordFontScale: parseFloat(e.target.value) })
-                    }
+                    onChange={(e) => patch({ chordFontScale: parseFloat(e.target.value) })}
                     className="w-full accent-amber-500"
                   />
                 </div>
 
                 <div className="rounded-xl border border-white/10 bg-[#151c29] p-3.5">
                   <div className="flex justify-between text-xs mb-1.5">
-                    <span className="text-slate-300 font-medium">
-                      Lyrics Line Spacing
-                    </span>
+                    <span className="text-slate-300 font-medium">Lyrics Line Spacing</span>
                     <span className="font-mono text-amber-300">
                       {settings.lyricsLineHeight.toFixed(2)}
                     </span>
@@ -874,9 +823,7 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
                     max={2.0}
                     step={0.05}
                     value={settings.lyricsLineHeight}
-                    onChange={(e) =>
-                      patch({ lyricsLineHeight: parseFloat(e.target.value) })
-                    }
+                    onChange={(e) => patch({ lyricsLineHeight: parseFloat(e.target.value) })}
                     className="w-full accent-amber-500"
                   />
                 </div>
@@ -933,13 +880,9 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
             >
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <div className="text-sm font-bold text-white">
-                    Συννεφιασμένη Κυριακή
-                  </div>
+                  <div className="text-sm font-bold text-white">Συννεφιασμένη Κυριακή</div>
                   {settings.showArtistNames && (
-                    <div className="text-xs text-slate-400 mt-0.5">
-                      Βασίλης Τσιτσάνης
-                    </div>
+                    <div className="text-xs text-slate-400 mt-0.5">Βασίλης Τσιτσάνης</div>
                   )}
                 </div>
                 <span className="rounded-lg bg-amber-500/15 border border-amber-400/25 px-2 py-0.5 font-mono text-xs font-bold text-amber-300">

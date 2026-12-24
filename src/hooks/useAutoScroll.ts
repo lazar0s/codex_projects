@@ -28,6 +28,10 @@ export interface StepScrollOutcome {
 const EDGE_TOLERANCE_PX = 20;
 const DROP_TOP_OFFSET_PX = 22;
 
+export function scrollRate(distance: number, durationSec: number) {
+  return distance / ((durationSec > 0 ? durationSec : 180) * 0.85);
+}
+
 export function useAutoScroll({
   containerRef,
   durationSec,
@@ -58,7 +62,9 @@ export function useAutoScroll({
     const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
     setProgress(maxScroll > 0 ? Math.min(1, el.scrollTop / maxScroll) : 0);
     // Show bottom banner ONLY when the song has scrollable overflow AND user reached the end
-    setReachedEnd(maxScroll > EDGE_TOLERANCE_PX && el.scrollTop >= maxScroll - EDGE_TOLERANCE_PX);
+    setReachedEnd(
+      maxScroll > EDGE_TOLERANCE_PX && el.scrollTop >= maxScroll - EDGE_TOLERANCE_PX,
+    );
   }, [containerRef]);
 
   const stop = useCallback(() => {
@@ -168,19 +174,34 @@ export function useAutoScroll({
       }
     };
 
+    let distance = el.scrollHeight - el.clientHeight;
+    const onResize = () => {
+      const next = el.scrollHeight - el.clientHeight;
+      if (distance > 0 && next > 0 && distance !== next) {
+        floatPosRef.current = Math.min(next, (floatPosRef.current * next) / distance);
+        el.scrollTop = floatPosRef.current;
+      }
+      distance = next;
+      syncScrollMetrics();
+    };
+    const observer =
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(onResize) : null;
+    observer?.observe(el);
+    if (el.firstElementChild) observer?.observe(el.firstElementChild);
     syncScrollMetrics();
     el.addEventListener('scroll', handleScroll, { passive: true });
     el.addEventListener('wheel', handleManualInterrupt, { passive: true });
     el.addEventListener('touchstart', handleManualInterrupt, { passive: true });
-    window.addEventListener('resize', syncScrollMetrics);
+    window.addEventListener('resize', onResize);
 
     return () => {
+      observer?.disconnect();
       el.removeEventListener('scroll', handleScroll);
       el.removeEventListener('wheel', handleManualInterrupt);
       el.removeEventListener('touchstart', handleManualInterrupt);
-      window.removeEventListener('resize', syncScrollMetrics);
+      window.removeEventListener('resize', onResize);
     };
-  }, [containerRef, isPlaying, stop, syncScrollMetrics]);
+  }, [containerRef, isPlaying, stop, syncScrollMetrics, resetKey]);
 
   useEffect(() => {
     if (!isPlaying) {
@@ -210,8 +231,7 @@ export function useAutoScroll({
         return;
       }
 
-      const effectiveDuration = Math.max(60, durationSec || 180);
-      const basePxPerSec = Math.max(10, maxScroll / (effectiveDuration * 0.85));
+      const basePxPerSec = scrollRate(maxScroll, durationSec);
       floatPosRef.current += basePxPerSec * speedRef.current * dtSec;
 
       if (floatPosRef.current >= maxScroll) {
@@ -225,8 +245,7 @@ export function useAutoScroll({
       el.scrollTop = floatPosRef.current;
       setProgress(Math.min(1, floatPosRef.current / maxScroll));
       setReachedEnd(
-        maxScroll > EDGE_TOLERANCE_PX &&
-          floatPosRef.current >= maxScroll - EDGE_TOLERANCE_PX,
+        maxScroll > EDGE_TOLERANCE_PX && floatPosRef.current >= maxScroll - EDGE_TOLERANCE_PX,
       );
       rafRef.current = requestAnimationFrame(step);
     };

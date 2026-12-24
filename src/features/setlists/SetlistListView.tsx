@@ -1,3 +1,4 @@
+import { useDeleteItem } from '../../components/DeleteProvider';
 import { useMemo, useState } from 'react';
 import {
   Calendar,
@@ -10,16 +11,8 @@ import {
   Plus,
   Trash2,
 } from 'lucide-react';
-import {
-  duplicateSetlist,
-  saveSetlist,
-  softDeleteSetlist,
-} from '../../db/repository';
-import {
-  formatDuration,
-  formatShortDate,
-  slugifyFilename,
-} from '../../lib/chordpro/format';
+import { duplicateSetlist, saveSetlist } from '../../db/repository';
+import { formatDuration, formatShortDate, slugifyFilename } from '../../lib/chordpro/format';
 import { buildBundle, downloadJsonFile } from '../../sync/bundleSync';
 import type { AppSettings, Band, Setlist, Song } from '../../types/models';
 import type { Route } from '../../hooks/useHashRoute';
@@ -41,6 +34,7 @@ export function SetlistListView({
   navigate,
   notify,
 }: SetlistListViewProps) {
+  const deleteItem = useDeleteItem();
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState('');
   const [venue, setVenue] = useState('');
@@ -66,9 +60,11 @@ export function SetlistListView({
     let totalSec = 0;
     for (const item of setlist.items) {
       if (item.type === 'song') {
-        songCount += 1;
         const song = songMap.get(item.songId);
-        if (song) totalSec += song.durationSec;
+        if (song) {
+          songCount += 1;
+          totalSec += song.durationSec;
+        }
       } else if (item.durationSec) {
         totalSec += item.durationSec;
       }
@@ -78,9 +74,7 @@ export function SetlistListView({
 
   const handleCreate = async () => {
     const defaultBand =
-      activeBandFilter !== 'all' && activeBandFilter !== 'personal'
-        ? activeBandFilter
-        : null;
+      activeBandFilter !== 'all' && activeBandFilter !== 'personal' ? activeBandFilter : null;
     const created = await saveSetlist({
       bandId: defaultBand,
       name: name.trim() || 'New Setlist',
@@ -98,11 +92,17 @@ export function SetlistListView({
   };
 
   const handleExportSetlist = (setlist: Setlist) => {
-    const ids = new Set(
-      setlist.items.filter((i) => i.type === 'song').map((i) => i.songId),
-    );
+    const ids = new Set(setlist.items.filter((i) => i.type === 'song').map((i) => i.songId));
     const includedSongs = songs.filter((s) => ids.has(s.id));
     const includedBand = setlist.bandId ? bandMap.get(setlist.bandId) : undefined;
+    if (
+      !window.confirm(
+        includedBand
+          ? 'Export this setlist and charts with the band roster, emails and invite code?'
+          : 'Export this setlist with its charts and notes?',
+      )
+    )
+      return;
     const bundle = buildBundle({
       label: setlist.name,
       bands: includedBand ? [includedBand] : [],
@@ -113,16 +113,8 @@ export function SetlistListView({
     notify(`Exported "${setlist.name}" bundle.`, 'success');
   };
 
-  const handleDeleteSetlist = async (setlist: Setlist) => {
-    if (
-      settings.confirmBeforeDelete &&
-      !window.confirm(`Delete "${setlist.name}"?`)
-    ) {
-      return;
-    }
-    await softDeleteSetlist(setlist.id);
-    notify(`Deleted "${setlist.name}".`, 'info');
-  };
+  const handleDeleteSetlist = (setlist: Setlist) =>
+    deleteItem('setlist', setlist, setlist.name);
 
   return (
     <div className="mx-auto max-w-6xl p-4 md:p-8">
@@ -131,7 +123,8 @@ export function SetlistListView({
           <h1 className="text-2xl font-bold tracking-tight text-white">Setlists</h1>
           {settings.showHelperText && (
             <p className="text-sm text-slate-400 mt-0.5">
-              Organize gig orders, set breaks, per-gig key overrides, and launch straight into Stage Mode.
+              Organize gig orders, set breaks, per-gig key overrides, and launch straight into
+              Stage Mode.
             </p>
           )}
         </div>
@@ -217,9 +210,7 @@ export function SetlistListView({
             const { songCount, totalSec } = computeStats(setlist);
             const band = setlist.bandId ? bandMap.get(setlist.bandId) : undefined;
             const showMeta =
-              Boolean(setlist.venue) ||
-              Boolean(setlist.gigDate) ||
-              settings.showDurations;
+              Boolean(setlist.venue) || Boolean(setlist.gigDate) || settings.showDurations;
 
             return (
               <div
@@ -229,9 +220,7 @@ export function SetlistListView({
                 }`}
               >
                 <button
-                  onClick={() =>
-                    navigate({ view: 'setlist-detail', setlistId: setlist.id })
-                  }
+                  onClick={() => navigate({ view: 'setlist-detail', setlistId: setlist.id })}
                   className="text-left flex-1 cursor-pointer"
                 >
                   <div className="flex items-start justify-between gap-3">
@@ -274,9 +263,7 @@ export function SetlistListView({
                   )}
 
                   {settings.showGigAndSongNotes && setlist.notes && !settings.compactCards && (
-                    <p className="text-xs text-slate-400 mt-3 line-clamp-2">
-                      {setlist.notes}
-                    </p>
+                    <p className="text-xs text-slate-400 mt-3 line-clamp-2">{setlist.notes}</p>
                   )}
                 </button>
 
@@ -290,7 +277,6 @@ export function SetlistListView({
                       navigate({
                         view: 'stage-setlist',
                         setlistId: setlist.id,
-                        index: 0,
                       })
                     }
                     disabled={songCount === 0}

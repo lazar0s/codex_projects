@@ -1,3 +1,11 @@
+import { usePerformanceCheckpoint } from '../../hooks/usePerformanceCheckpoint';
+import {
+  checkpoint,
+  gigKey,
+  playableQueue,
+  type Entry,
+  type Session,
+} from '../../lib/performance';
 import {
   useCallback,
   useEffect,
@@ -37,12 +45,9 @@ import {
 import { ChordSheet } from '../../components/ChordSheet';
 import { FootswitchSettingsPanel } from '../../components/FootswitchSettingsPanel';
 import { useAutoScroll } from '../../hooks/useAutoScroll';
-import {
-  useStageControls,
-  type PedalDiagnosticEvent,
-} from '../../hooks/useStageControls';
+import { useStageControls, type PedalDiagnosticEvent } from '../../hooks/useStageControls';
 import { useWakeLock } from '../../hooks/useWakeLock';
-import { saveSetlist, updateSettings } from '../../db/repository';
+import { saveGigOverride, updateSettings } from '../../db/repository';
 import { computeCapoState } from '../../lib/chordpro/musicTheory';
 import { PEDAL_PROFILES } from '../../lib/footswitch';
 import {
@@ -58,7 +63,6 @@ import type {
   DropMarkerStyle,
   ExtendedPedalAction,
   Setlist,
-  SetlistSongItem,
   Song,
   StageTheme,
 } from '../../types/models';
@@ -68,6 +72,8 @@ interface StageViewProps {
   mode: 'setlist' | 'song';
   setlist?: Setlist;
   songIndex?: number;
+  itemId?: string;
+  recovery?: Session;
   singleSong?: Song;
   songs: Song[];
   settings: AppSettings;
@@ -88,30 +94,27 @@ export function StageView({
   mode,
   setlist,
   songIndex = 0,
+  itemId,
+  recovery,
   singleSong,
   songs,
   settings,
   navigate,
   notify,
 }: StageViewProps) {
-  const songMap = useMemo(() => new Map(songs.map((s) => [s.id, s])), [songs]);
-
-  const queue = useMemo<Array<{ item: SetlistSongItem | null; song: Song }>>(() => {
+  const { queue, missing } = useMemo(() => {
     if (mode === 'song' && singleSong) {
-      return [{ item: null, song: singleSong }];
+      return { queue: [{ item: null, song: singleSong }] as Entry[], missing: 0 };
     }
-    if (!setlist) return [];
-    const entries: Array<{ item: SetlistSongItem | null; song: Song }> = [];
-    for (const item of setlist.items) {
-      if (item.type === 'song') {
-        const s = songMap.get(item.songId);
-        if (s) entries.push({ item, song: s });
-      }
-    }
-    return entries;
-  }, [mode, singleSong, setlist, songMap]);
-
-  const clampedIndex = Math.max(0, Math.min(queue.length - 1, songIndex));
+    return playableQueue(setlist, songs);
+  }, [mode, singleSong, setlist, songs]);
+  // Legacy indices can point to different songs after filtering missing entries.
+  const clampedIndex =
+    itemId !== undefined
+      ? queue.findIndex((e) => e.item?.id === itemId)
+      : missing
+        ? -1
+        : songIndex;
   const currentEntry = queue[clampedIndex];
   const nextEntry = clampedIndex + 1 < queue.length ? queue[clampedIndex + 1] : null;
   const currentSong = currentEntry?.song;
@@ -121,8 +124,7 @@ export function StageView({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [queueOpen, setQueueOpen] = useState(false);
   const [isBindingPedal, setIsBindingPedal] = useState(false);
-  const [lastPedalDiag, setLastPedalDiag] =
-    useState<PedalDiagnosticEvent | null>(null);
+  const [lastPedalDiag, setLastPedalDiag] = useState<PedalDiagnosticEvent | null>(null);
   const [stageCueBanner, setStageCueBanner] = useState<string | null>(null);
   const [fullscreenOn, setFullscreenOn] = useState(() => isFullscreenActive());
 
@@ -136,8 +138,13 @@ export function StageView({
   const tapStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
   const lastTapRef = useRef<{ x: number; y: number; time: number } | null>(null);
 
-  const [liveTranspose, setLiveTranspose] = useState(0);
-  const [liveCapo, setLiveCapo] = useState(0);
+  const [restored] = useState(recovery);
+  const [liveTranspose, setLiveTranspose] = useState(
+    restored?.transpose ?? currentItem?.transposeOverride ?? 0,
+  );
+  const [liveCapo, setLiveCapo] = useState(
+    restored?.capo ?? currentItem?.capoOverride ?? currentSong?.capo ?? 0,
+  );
 
   // Request fullscreen as a fallback if entered via direct URL, and track fullscreen state
   useEffect(() => {
@@ -193,27 +200,24 @@ export function StageView({
     };
   }, [clearEdgeArmed]);
 
-  useEffect(() => {
-    if (!currentSong) return;
-    setLiveTranspose(currentItem?.transposeOverride ?? 0);
-    setLiveCapo(
-      currentItem?.capoOverride !== undefined && currentItem?.capoOverride !== null
-        ? currentItem.capoOverride
-        : currentSong.capo,
-    );
-  }, [
-    currentSong?.id,
-    currentItem?.id,
-    currentItem?.transposeOverride,
-    currentItem?.capoOverride,
-  ]);
-
   const autoScroll = useAutoScroll({
     containerRef: scrollContainerRef,
     durationSec: currentSong?.durationSec ?? 210,
-    initialSpeed: currentSong?.defaultScrollSpeed ?? 1.0,
-    resetKey: `${mode}-${setlist?.id ?? ''}-${clampedIndex}-${currentSong?.id ?? ''}`,
+    initialSpeed: restored?.speed ?? currentSong?.defaultScrollSpeed ?? 1.0,
+    resetKey: `${mode}-${setlist?.id ?? ''}-${currentItem?.id}-${currentSong?.id ?? ''}`,
   });
+
+  const leaving = usePerformanceCheckpoint(
+    scrollContainerRef,
+    restored,
+    currentSong,
+    setlist?.id,
+    currentItem?.id,
+    liveTranspose,
+    liveCapo,
+    autoScroll.speedMultiplier,
+    notify,
+  );
 
   const wakeLock = useWakeLock(settings.keepAwake);
 
@@ -239,15 +243,17 @@ export function StageView({
       if (safe !== clampedIndex) {
         clearEdgeArmed();
         navigate(
-          { view: 'stage-setlist', setlistId: setlist.id, index: safe },
+          { view: 'stage-setlist', setlistId: setlist.id, itemId: queue[safe].item?.id },
           true,
         );
       }
     },
-    [mode, setlist, queue.length, clampedIndex, clearEdgeArmed, navigate],
+    [mode, setlist, queue, clampedIndex, clearEdgeArmed, navigate],
   );
 
   const handleExit = useCallback(() => {
+    leaving.current = true;
+    checkpoint(null);
     exitStageFullscreen();
     if (mode === 'setlist' && setlist) {
       navigate({ view: 'setlist-detail', setlistId: setlist.id });
@@ -263,6 +269,11 @@ export function StageView({
     Math.min(0.95, (settings.pedalScrollStepPct || 65) / 100),
   );
 
+  const saveDisplay = useCallback(
+    (patch: Parameters<typeof updateSettings>[0]) =>
+      updateSettings(patch).catch(() => notify('Unable to save stage settings.', 'error')),
+    [notify],
+  );
   const executeStageAction = useCallback(
     (
       action: ExtendedPedalAction,
@@ -307,10 +318,7 @@ export function StageView({
             edgeArmedRef.current = null;
           }, 4500);
           const nextTitle = queue[clampedIndex + 1]?.song.title ?? 'Next Song';
-          flashStageCue(
-            `End of song — tap Right Pedal again for "${nextTitle}" →`,
-            3600,
-          );
+          flashStageCue(`End of song — tap Right Pedal again for "${nextTitle}" →`, 3600);
           return;
         }
 
@@ -349,10 +357,7 @@ export function StageView({
             edgeArmedRef.current = null;
           }, 4500);
           const prevTitle = queue[clampedIndex - 1]?.song.title ?? 'Previous Song';
-          flashStageCue(
-            `← Top of song — tap Left Pedal again for "${prevTitle}"`,
-            3600,
-          );
+          flashStageCue(`← Top of song — tap Left Pedal again for "${prevTitle}"`, 3600);
           return;
         }
 
@@ -428,11 +433,8 @@ export function StageView({
           return;
 
         case 'toggleChords':
-          void updateSettings({ showChords: !settings.showChords });
-          flashStageCue(
-            settings.showChords ? 'Chords Hidden' : 'Chords Shown',
-            1100,
-          );
+          void saveDisplay({ showChords: !settings.showChords });
+          flashStageCue(settings.showChords ? 'Chords Hidden' : 'Chords Shown', 1100);
           return;
 
         case 'toggleHud':
@@ -445,6 +447,7 @@ export function StageView({
     },
     [
       autoScroll,
+      saveDisplay,
       stepFraction,
       mode,
       clampedIndex,
@@ -474,7 +477,7 @@ export function StageView({
     onCanvasContextMenu,
   } = useStageControls({
     settings,
-    disabled: isBindingPedal,
+    disabled: (settingsOpen && isBindingPedal) || !currentSong,
     onExecuteAction: executeStageAction,
     onPedalDiagnostic: handleDiagnostic,
     onExit: handleExit,
@@ -534,31 +537,35 @@ export function StageView({
 
   const handleSaveOverrideToSetlist = async () => {
     if (mode !== 'setlist' || !setlist || !currentItem) return;
-    const nextItems = setlist.items.map((item) =>
-      item.id === currentItem.id && item.type === 'song'
-        ? {
-            ...item,
-            transposeOverride: liveTranspose,
-            capoOverride: liveCapo,
-          }
-        : item,
+    await saveGigOverride(
+      setlist.id,
+      currentItem.id,
+      currentItem.songId,
+      liveTranspose,
+      liveCapo,
     );
-    await saveSetlist({
-      id: setlist.id,
-      bandId: setlist.bandId,
-      name: setlist.name,
-      venue: setlist.venue,
-      gigDate: setlist.gigDate,
-      notes: setlist.notes,
-      items: nextItems,
-    });
     notify('Saved key/capo override to this setlist.', 'success');
   };
 
   if (!currentSong) {
     return (
       <div className="flex h-screen flex-col items-center justify-center bg-black text-white p-6">
-        <p className="text-slate-400 mb-4">No songs available in this stage view.</p>
+        <p className="text-slate-400 mb-4">
+          {queue.length
+            ? 'Select a song from this setlist to continue.'
+            : 'No songs available in this stage view.'}
+        </p>
+        <div className="max-h-[55vh] overflow-y-auto mb-4">
+          {queue.map((entry, idx) => (
+            <button
+              key={entry.item?.id}
+              className="block p-3 text-amber-400"
+              onClick={() => goToIndex(idx)}
+            >
+              {entry.song.title}
+            </button>
+          ))}
+        </div>
         <button
           onClick={handleExit}
           className="rounded-xl bg-amber-500 px-5 py-2.5 text-sm font-bold text-slate-950 cursor-pointer"
@@ -576,16 +583,7 @@ export function StageView({
     settings.accidentalPreference,
   );
 
-  const nextCapoState = nextEntry
-    ? computeCapoState(
-        nextEntry.song.key,
-        nextEntry.item?.transposeOverride ?? 0,
-        nextEntry.item?.capoOverride !== undefined && nextEntry.item?.capoOverride !== null
-          ? nextEntry.item.capoOverride
-          : nextEntry.song.capo,
-        settings.accidentalPreference,
-      )
-    : null;
+  const nextCapoState = nextEntry ? gigKey(nextEntry, settings.accidentalPreference) : null;
 
   const activeProfileMeta =
     PEDAL_PROFILES.find((p) => p.id === settings.pedalProfile) ?? PEDAL_PROFILES[0];
@@ -630,7 +628,7 @@ export function StageView({
               handleExit();
             }}
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-current/15 hover:bg-amber-500/20 cursor-pointer"
-            title="Exit Stage Mode (Double-tap screen or press Esc)"
+            title="Exit Stage Mode (double-tap the chart)"
           >
             <X className="h-4 w-4" />
           </button>
@@ -667,9 +665,7 @@ export function StageView({
                       wakeLock.isActive ? 'text-emerald-400' : 'opacity-50'
                     }`}
                     title={
-                      wakeLock.isActive
-                        ? 'Screen wake lock active'
-                        : 'Wake lock inactive'
+                      wakeLock.isActive ? 'Screen wake lock active' : 'Wake lock inactive'
                     }
                   >
                     {wakeLock.isActive ? (
@@ -737,6 +733,7 @@ export function StageView({
             <div className="hidden md:flex items-center gap-1.5 pl-1">
               <input
                 type="range"
+                aria-label="Scroll speed"
                 min={0.25}
                 max={3.0}
                 step={0.05}
@@ -761,9 +758,7 @@ export function StageView({
               }}
               disabled={clampedIndex >= queue.length - 1}
               className="flex items-center gap-1 h-8 px-2 rounded-xl border border-current/15 disabled:opacity-30 hover:bg-white/10 text-xs font-semibold cursor-pointer"
-              title={
-                nextEntry ? `Next Song: ${nextEntry.song.title}` : 'End of Setlist'
-              }
+              title={nextEntry ? `Next Song: ${nextEntry.song.title}` : 'End of Setlist'}
             >
               {isBottom && nextEntry && (
                 <span className="hidden lg:inline max-w-[130px] truncate text-amber-300">
@@ -786,9 +781,7 @@ export function StageView({
             title="Bluetooth Footswitch Profile"
           >
             <Bluetooth
-              className={`h-3 w-3 ${
-                lastPedalDiag ? 'text-emerald-400' : 'text-amber-400'
-              }`}
+              className={`h-3 w-3 ${lastPedalDiag ? 'text-emerald-400' : 'text-amber-400'}`}
             />
             <span>{activeProfileMeta.shortLabel}</span>
           </button>
@@ -871,6 +864,8 @@ export function StageView({
 
       {/* Main Scrollable Stage Canvas (Double-Click or Double-Tap exits Stage Mode) */}
       <div
+        aria-label="Performance chart"
+        role="region"
         ref={scrollContainerRef}
         style={{ touchAction: 'manipulation' }}
         onMouseDown={onCanvasMouseDown}
@@ -1035,6 +1030,7 @@ export function StageView({
                   All Settings
                 </button>
                 <button
+                  aria-label="Close stage settings"
                   onClick={() => setSettingsOpen(false)}
                   className="rounded-lg p-1.5 text-slate-400 hover:bg-white/10 hover:text-white cursor-pointer"
                 >
@@ -1050,6 +1046,7 @@ export function StageView({
               </h3>
               <div className="flex items-center justify-between mb-3">
                 <button
+                  aria-label="Lower live key"
                   onClick={() => setLiveTranspose((t) => t - 1)}
                   className="rounded-lg border border-white/12 p-2 hover:bg-white/10 cursor-pointer"
                 >
@@ -1066,6 +1063,7 @@ export function StageView({
                   </div>
                 </div>
                 <button
+                  aria-label="Raise live key"
                   onClick={() => setLiveTranspose((t) => t + 1)}
                   className="rounded-lg border border-white/12 p-2 hover:bg-white/10 cursor-pointer"
                 >
@@ -1075,6 +1073,7 @@ export function StageView({
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs text-slate-300">Capo Fret</span>
                 <select
+                  aria-label="Live capo"
                   value={liveCapo}
                   onChange={(e) => setLiveCapo(parseInt(e.target.value, 10) || 0)}
                   className="rounded-lg border border-white/10 bg-[#111622] px-2.5 py-1 text-xs text-white"
@@ -1089,7 +1088,14 @@ export function StageView({
               </div>
               {mode === 'setlist' && currentItem && (
                 <button
-                  onClick={() => void handleSaveOverrideToSetlist()}
+                  onClick={() =>
+                    void handleSaveOverrideToSetlist().catch(() =>
+                      notify(
+                        'Failed to save this override. Temporary controls are still active.',
+                        'error',
+                      ),
+                    )
+                  }
                   className="mt-3 w-full rounded-lg bg-amber-500/20 border border-amber-400/30 py-1.5 text-xs font-semibold text-amber-300 hover:bg-amber-500/30 cursor-pointer"
                 >
                   Save Key/Capo to Setlist
@@ -1124,7 +1130,7 @@ export function StageView({
                 ).map((opt) => (
                   <button
                     key={opt.id}
-                    onClick={() => void updateSettings({ dropMarkerStyle: opt.id })}
+                    onClick={() => void saveDisplay({ dropMarkerStyle: opt.id })}
                     className={`rounded-xl border py-2 text-xs font-semibold cursor-pointer ${
                       settings.dropMarkerStyle === opt.id
                         ? 'border-sky-400 bg-sky-500/20 text-sky-300'
@@ -1153,7 +1159,7 @@ export function StageView({
                 ).map(({ id, label, icon: Icon }) => (
                   <button
                     key={id}
-                    onClick={() => void updateSettings({ stageTheme: id })}
+                    onClick={() => void saveDisplay({ stageTheme: id })}
                     className={`flex items-center gap-2 rounded-xl border p-2.5 text-xs font-medium cursor-pointer ${
                       settings.stageTheme === id
                         ? 'border-amber-400 bg-amber-500/15 text-amber-300'
@@ -1173,18 +1179,14 @@ export function StageView({
                 <label className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
                   Font Size
                 </label>
-                <span className="font-mono text-xs text-amber-300">
-                  {settings.fontSize}px
-                </span>
+                <span className="font-mono text-xs text-amber-300">{settings.fontSize}px</span>
               </div>
               <input
                 type="range"
                 min={14}
                 max={48}
                 value={settings.fontSize}
-                onChange={(e) =>
-                  void updateSettings({ fontSize: parseInt(e.target.value, 10) })
-                }
+                onChange={(e) => void saveDisplay({ fontSize: parseInt(e.target.value, 10) })}
                 className="w-full accent-amber-400"
               />
             </section>
@@ -1198,7 +1200,7 @@ export function StageView({
                 {CHORD_COLORS.map((c) => (
                   <button
                     key={c}
-                    onClick={() => void updateSettings({ chordColor: c })}
+                    onClick={() => void saveDisplay({ chordColor: c })}
                     className={`h-8 w-8 rounded-full border-2 cursor-pointer ${
                       settings.chordColor === c
                         ? 'border-white scale-110'
@@ -1211,7 +1213,7 @@ export function StageView({
                 <input
                   type="color"
                   value={settings.chordColor}
-                  onChange={(e) => void updateSettings({ chordColor: e.target.value })}
+                  onChange={(e) => void saveDisplay({ chordColor: e.target.value })}
                   className="h-8 w-8 rounded cursor-pointer bg-transparent border-0"
                   title="Custom chord color"
                 />
@@ -1221,7 +1223,7 @@ export function StageView({
             {/* Toggles */}
             <section className="space-y-2">
               <button
-                onClick={() => void updateSettings({ showChords: !settings.showChords })}
+                onClick={() => void saveDisplay({ showChords: !settings.showChords })}
                 className="w-full flex items-center justify-between rounded-xl border border-white/10 bg-[#171e2d] px-3.5 py-2.5 text-sm cursor-pointer"
               >
                 <span className="flex items-center gap-2">
@@ -1239,7 +1241,7 @@ export function StageView({
 
               <button
                 onClick={() =>
-                  void updateSettings({
+                  void saveDisplay({
                     showSectionLabels: !settings.showSectionLabels,
                   })
                 }
@@ -1253,7 +1255,7 @@ export function StageView({
 
               <button
                 onClick={() =>
-                  void updateSettings({
+                  void saveDisplay({
                     showSongComments: !settings.showSongComments,
                   })
                 }
@@ -1266,9 +1268,7 @@ export function StageView({
               </button>
 
               <button
-                onClick={() =>
-                  void updateSettings({ showUpNextCard: !settings.showUpNextCard })
-                }
+                onClick={() => void saveDisplay({ showUpNextCard: !settings.showUpNextCard })}
                 className="w-full flex items-center justify-between rounded-xl border border-white/10 bg-[#171e2d] px-3.5 py-2.5 text-sm cursor-pointer"
               >
                 <span>&ldquo;Up Next&rdquo; Card</span>
@@ -1278,9 +1278,7 @@ export function StageView({
               </button>
 
               <button
-                onClick={() =>
-                  void updateSettings({ twoColumnStage: !settings.twoColumnStage })
-                }
+                onClick={() => void saveDisplay({ twoColumnStage: !settings.twoColumnStage })}
                 className="w-full flex items-center justify-between rounded-xl border border-white/10 bg-[#171e2d] px-3.5 py-2.5 text-sm cursor-pointer"
               >
                 <span className="flex items-center gap-2">
@@ -1293,9 +1291,7 @@ export function StageView({
               </button>
 
               <button
-                onClick={() =>
-                  void updateSettings({ nashvilleMode: !settings.nashvilleMode })
-                }
+                onClick={() => void saveDisplay({ nashvilleMode: !settings.nashvilleMode })}
                 className="w-full flex items-center justify-between rounded-xl border border-white/10 bg-[#171e2d] px-3.5 py-2.5 text-sm cursor-pointer"
               >
                 <span className="flex items-center gap-2">
@@ -1309,7 +1305,7 @@ export function StageView({
 
               <button
                 onClick={() =>
-                  void updateSettings({ visualMetronome: !settings.visualMetronome })
+                  void saveDisplay({ visualMetronome: !settings.visualMetronome })
                 }
                 className="w-full flex items-center justify-between rounded-xl border border-white/10 bg-[#171e2d] px-3.5 py-2.5 text-sm cursor-pointer"
               >
@@ -1320,7 +1316,7 @@ export function StageView({
               </button>
 
               <button
-                onClick={() => void updateSettings({ keepAwake: !settings.keepAwake })}
+                onClick={() => void saveDisplay({ keepAwake: !settings.keepAwake })}
                 className="w-full flex items-center justify-between rounded-xl border border-white/10 bg-[#171e2d] px-3.5 py-2.5 text-sm cursor-pointer"
               >
                 <span>Keep Screen Awake</span>
@@ -1334,7 +1330,7 @@ export function StageView({
                 <select
                   value={settings.accidentalPreference}
                   onChange={(e) =>
-                    void updateSettings({
+                    void saveDisplay({
                       accidentalPreference: e.target.value as AccidentalPreference,
                     })
                   }
@@ -1366,9 +1362,7 @@ export function StageView({
               <div>
                 <h2 className="text-base font-bold text-white">{setlist?.name}</h2>
                 {settings.showHelperText && (
-                  <p className="text-xs text-slate-400">
-                    Tap any song to jump immediately
-                  </p>
+                  <p className="text-xs text-slate-400">Tap any song to jump immediately</p>
                 )}
               </div>
               <button
@@ -1396,9 +1390,7 @@ export function StageView({
                   >
                     <span className="w-5 font-mono text-xs text-slate-400">{idx + 1}</span>
                     <div className="flex-1 min-w-0">
-                      <div className="text-sm font-semibold truncate">
-                        {entry.song.title}
-                      </div>
+                      <div className="text-sm font-semibold truncate">{entry.song.title}</div>
                       {settings.showArtistNames && entry.song.artist && (
                         <div className="text-[11px] text-slate-400 truncate">
                           {entry.song.artist}
@@ -1406,7 +1398,9 @@ export function StageView({
                       )}
                     </div>
                     <span className="rounded bg-white/8 px-2 py-0.5 font-mono text-xs font-bold text-amber-300">
-                      {entry.song.key}
+                      {active
+                        ? capoState.soundingKey
+                        : gigKey(entry, settings.accidentalPreference).soundingKey}
                     </span>
                   </button>
                 );

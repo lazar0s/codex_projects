@@ -110,6 +110,7 @@ export async function duplicateSong(id: string): Promise<Song | null> {
     title: `${source.title} (Copy)`,
     artist: source.artist,
     content: source.content,
+    syncedLyrics: source.syncedLyrics,
     key: source.key,
     capo: source.capo,
     tempo: source.tempo,
@@ -155,6 +156,32 @@ export async function saveSetlist(input: SetlistInput): Promise<Setlist> {
     await db.setlists.put(record);
     await enqueueOutbox('setlist', record.id, 'upsert', record.version);
     return record;
+  });
+}
+
+export function saveGigOverride(
+  setlistId: string,
+  itemId: string,
+  songId: string,
+  transpose: number,
+  capo: number,
+) {
+  return db.transaction('rw', [db.setlists, db.syncOutbox], async () => {
+    const setlist = await db.setlists.get(setlistId);
+    if (
+      !setlist ||
+      setlist.deletedAt ||
+      !setlist.items.some((i) => i.type === 'song' && i.id === itemId && i.songId === songId)
+    )
+      throw new Error('This setlist entry has changed.');
+    return saveSetlist({
+      ...setlist,
+      items: setlist.items.map((item) =>
+        item.id === itemId && item.type === 'song'
+          ? { ...item, transposeOverride: transpose, capoOverride: capo }
+          : item,
+      ),
+    });
   });
 }
 
@@ -250,17 +277,19 @@ export async function softDeleteBand(id: string): Promise<void> {
 export async function updateSettings(
   patch: Partial<Omit<AppSettings, 'id'>>,
 ): Promise<AppSettings> {
-  const current = (await db.settings.get('singleton')) ?? DEFAULT_SETTINGS;
-  const next: AppSettings = {
-    ...current,
-    ...patch,
-    id: 'singleton',
-    pedalMapping: patch.pedalMapping
-      ? { ...current.pedalMapping, ...patch.pedalMapping }
-      : current.pedalMapping,
-  };
-  await db.settings.put(next);
-  return next;
+  return db.transaction('rw', db.settings, async () => {
+    const current = (await db.settings.get('singleton')) ?? DEFAULT_SETTINGS;
+    const next: AppSettings = {
+      ...current,
+      ...patch,
+      id: 'singleton',
+      pedalMapping: patch.pedalMapping
+        ? { ...current.pedalMapping, ...patch.pedalMapping }
+        : current.pedalMapping,
+    };
+    await db.settings.put(next);
+    return next;
+  });
 }
 
 // ---------- Active Readers ----------
@@ -280,7 +309,44 @@ export async function getActiveBands(): Promise<Band[]> {
   return all.filter((b) => b.deletedAt === null);
 }
 
-export async function clearSyncedOutbox(ids: string[]): Promise<void> {
-  if (ids.length === 0) return;
-  await db.syncOutbox.bulkDelete(ids);
+export async function restoreDeleted(type: EntityType, id: string, version: number) {
+  return db.transaction('rw', [db.songs, db.setlists, db.bands, db.syncOutbox], async () => {
+    const table = type === 'song' ? db.songs : type === 'setlist' ? db.setlists : db.bands;
+    const before = await table.get(id);
+    if (!before?.deletedAt || before.version !== version)
+      throw new Error('This item has changed since deletion.');
+    await table.update(id, {
+      deletedAt: null,
+      version: version + 1,
+      updatedAt: new Date().toISOString(),
+      syncStatus: 'pending',
+    });
+    await enqueueOutbox(type, id, 'upsert', version + 1);
+  });
+}
+
+export async function referencedBy(id: string) {
+  return (await getActiveSetlists())
+    .filter((list) => list.items.some((row) => row.type === 'song' && row.songId === id))
+    .map((list) => list.name);
+}
+
+// Save the reviewed selection and optional setlist in a single transaction.
+export async function saveBatch(songs: SongInput[], list?: Omit<SetlistInput, 'items'>) {
+  return db.transaction('rw', [db.songs, db.setlists, db.syncOutbox], async () => {
+    const saved: Song[] = [];
+    for (const input of songs) saved.push(await saveSong(input));
+    if (!list || !saved.length) return;
+    return saveSetlist({
+      ...list,
+      items: [
+        { id: generateId('sec'), type: 'section', label: 'Set 1' },
+        ...saved.map((song) => ({
+          id: generateId('item'),
+          type: 'song' as const,
+          songId: song.id,
+        })),
+      ],
+    });
+  });
 }

@@ -35,17 +35,28 @@ function greekLyricsProxyPlugin(): Plugin {
 }
 
 export default defineConfig({
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          storage: ['dexie', 'dexie-react-hooks', 'zod'],
+          ui: ['@dnd-kit/core', '@dnd-kit/sortable'],
+        },
+      },
+    },
+  },
   plugins: [
     greekLyricsProxyPlugin(),
     react(),
     tailwindcss(),
     VitePWA({
-      registerType: 'autoUpdate',
+      registerType: 'prompt',
       includeAssets: ['icon.svg', 'icon-maskable.svg'],
       manifest: {
         name: 'Setlist Studio',
         short_name: 'Setlist',
-        description: 'Local-first ChordPro song library, setlist manager, and live stage prompter.',
+        description:
+          'Local-first ChordPro song library, setlist manager, and live stage prompter.',
         theme_color: '#0b0e14',
         background_color: '#0b0e14',
         display: 'standalone',
@@ -71,8 +82,8 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
         navigateFallbackDenylist: [/^\/api\//],
         cleanupOutdatedCaches: true,
-        clientsClaim: true,
-        skipWaiting: true,
+        clientsClaim: false,
+        skipWaiting: false,
       },
     }),
   ],

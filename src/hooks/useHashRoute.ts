@@ -7,7 +7,7 @@ export type Route =
   | { view: 'song-edit'; songId: string; isNew?: boolean }
   | { view: 'setlists' }
   | { view: 'setlist-detail'; setlistId: string }
-  | { view: 'stage-setlist'; setlistId: string; index: number }
+  | { view: 'stage-setlist'; setlistId: string; index?: number; itemId?: string }
   | { view: 'stage-song'; songId: string }
   | { view: 'sync' }
   | { view: 'settings' };
@@ -63,7 +63,7 @@ export function parseHash(rawHash: string): { route: Route; sharePayload: string
         route: {
           view: 'stage-setlist',
           setlistId: decodeURIComponent(segments[2]),
-          index: Number.isNaN(idx) || idx < 0 ? 0 : idx,
+          ...(params.has('itemId') ? { itemId: params.get('itemId')! } : { index: idx }),
         },
         sharePayload: null,
       };
@@ -103,7 +103,7 @@ export function routeToHash(route: Route): string {
     case 'setlist-detail':
       return `#/setlists/${encodeURIComponent(route.setlistId)}`;
     case 'stage-setlist':
-      return `#/stage/setlist/${encodeURIComponent(route.setlistId)}?index=${route.index}`;
+      return `#/stage/setlist/${encodeURIComponent(route.setlistId)}?${route.itemId !== undefined ? 'itemId=' + encodeURIComponent(route.itemId) : 'index=' + (route.index ?? 0)}`;
     case 'stage-song':
       return `#/stage/song/${encodeURIComponent(route.songId)}`;
     case 'sync':
@@ -125,8 +125,7 @@ export function useHashRoute() {
   }, []);
 
   const navigate = useCallback((route: Route, replace = false) => {
-    const enteringStage =
-      route.view === 'stage-setlist' || route.view === 'stage-song';
+    const enteringStage = route.view === 'stage-setlist' || route.view === 'stage-song';
     if (enteringStage) {
       // Trigger synchronously inside user click gesture so browsers allow Fullscreen
       enterStageFullscreen();

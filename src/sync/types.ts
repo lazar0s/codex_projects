@@ -1,4 +1,4 @@
-import type { Band, Setlist, Song, SyncOutboxEntry } from '../types/models';
+import type { AppSettings, Band, Setlist, Song, SyncOutboxEntry } from '../types/models';
 
 export interface SyncPushResult {
   syncedIds: string[];
@@ -25,7 +25,9 @@ export interface SyncAdapter {
 }
 
 export interface BandShareBundle {
-  schemaVersion: 1;
+  schemaVersion: 1 | 2;
+  kind?: 'personal';
+  preferences?: Partial<AppSettings>;
   sourceApp: 'setlist-studio';
   exportedAt: string;
   label?: string;
@@ -43,3 +45,5 @@ export interface ImportSummary {
   setlistsUpdated: number;
   skippedOlder: number;
 }
+
+export type ImportMode = 'copy' | 'merge' | 'restore';

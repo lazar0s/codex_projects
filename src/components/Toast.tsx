@@ -15,7 +15,7 @@ export function ToastContainer({ toasts, onDismiss }: ToastContainerProps) {
   if (toasts.length === 0) return null;
 
   return (
-    <div className="no-print fixed bottom-20 md:bottom-6 right-4 z-50 flex flex-col gap-2 max-w-sm">
+    <div className="no-print fixed bottom-20 md:bottom-6 right-4 z-[100] flex flex-col gap-2 max-w-sm">
       {toasts.map((toast) => {
         const tone = toast.tone ?? 'info';
         const Icon =
@@ -29,6 +29,7 @@ export function ToastContainer({ toasts, onDismiss }: ToastContainerProps) {
 
         return (
           <div
+            role={tone === 'error' ? 'alert' : 'status'}
             key={toast.id}
             className={`flex items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-sm shadow-xl backdrop-blur ${borderClass}`}
           >

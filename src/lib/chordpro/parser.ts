@@ -123,8 +123,10 @@ export function parseChordPro(source: string): ParsedChordPro {
         case 'subtitle':
           metadata.subtitle = value;
           continue;
-        case 'artist':
         case 'composer':
+          metadata.artist ??= value;
+          continue;
+        case 'artist':
           metadata.artist = value;
           continue;
         case 'key':
@@ -255,4 +257,12 @@ export function transposeChordProText(
       });
     })
     .join('\n');
+}
+
+export function searchableLyrics(content: string) {
+  return parseChordPro(content)
+    .sections.flatMap((section) => section.lines)
+    .filter((line) => line.kind === 'lyric')
+    .map((line) => line.segments.map((segment) => segment.lyric).join(''))
+    .join(' ');
 }

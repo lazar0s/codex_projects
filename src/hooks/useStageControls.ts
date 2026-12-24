@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useRef,
+  useLayoutEffect,
   type MouseEvent,
   type TouchEvent,
 } from 'react';
@@ -58,6 +59,12 @@ export function useStageControls({
   const touchStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
   const lastTriggerAtRef = useRef<number>(0);
 
+  // A render can replace the display callbacks during a physical press.
+  const handlers = useRef({ onExecuteAction, onPedalDiagnostic, onExit, settings });
+  useLayoutEffect(() => {
+    handlers.current = { onExecuteAction, onPedalDiagnostic, onExit, settings };
+  });
+
   const activeHoldRef = useRef<{
     side: 'left' | 'right';
     rawKey: string;
@@ -82,7 +89,7 @@ export function useStageControls({
       lastTriggerAtRef.current = now;
 
       const detected = detectThomannHardwareMode(rawKey);
-      onPedalDiagnostic?.({
+      handlers.current.onPedalDiagnostic?.({
         side,
         rawKey: formatKeyBadge(rawKey),
         modeLabel: detected.modeLabel,
@@ -92,22 +99,18 @@ export function useStageControls({
       });
 
       if (action !== 'none') {
-        onExecuteAction(action, { side, triggerType });
+        handlers.current.onExecuteAction(action, { side, triggerType });
       }
     },
-    [settings.pedalDebounceMs, onExecuteAction, onPedalDiagnostic],
+    [settings.pedalDebounceMs],
   );
 
   const triggerPedalSide = useCallback(
     (side: 'left' | 'right', rawKey: string, triggerType: 'tap' | 'hold') => {
-      const tapAction =
-        side === 'left' ? settings.pedalLeftAction : settings.pedalRightAction;
+      const tapAction = side === 'left' ? settings.pedalLeftAction : settings.pedalRightAction;
       const holdAction =
-        side === 'left'
-          ? settings.pedalLeftHoldAction
-          : settings.pedalRightHoldAction;
-      const chosen =
-        triggerType === 'hold' && holdAction !== 'none' ? holdAction : tapAction;
+        side === 'left' ? settings.pedalLeftHoldAction : settings.pedalRightHoldAction;
+      const chosen = triggerType === 'hold' && holdAction !== 'none' ? holdAction : tapAction;
       emitAction(chosen, side, rawKey, triggerType);
     },
     [
@@ -119,12 +122,15 @@ export function useStageControls({
     ],
   );
 
-  // Capture-phase keyboard / HID footswitch listener
-  useEffect(() => {
+  // Install synchronously when key capture closes so the first press is never lost.
+  useLayoutEffect(() => {
     if (disabled) return;
 
     const clearHoldTimer = () => {
-      if (activeHoldRef.current?.timerId !== null && activeHoldRef.current?.timerId !== undefined) {
+      if (
+        activeHoldRef.current?.timerId !== null &&
+        activeHoldRef.current?.timerId !== undefined
+      ) {
         window.clearTimeout(activeHoldRef.current.timerId);
         activeHoldRef.current.timerId = null;
       }
@@ -135,6 +141,7 @@ export function useStageControls({
         return;
       }
 
+      const { settings, onExit } = handlers.current;
       if (e.key === 'Escape' && onExit) {
         e.preventDefault();
         e.stopPropagation();
@@ -180,7 +187,7 @@ export function useStageControls({
       ) {
         clearHoldTimer();
         existing.cancelledByChord = true;
-        onPedalDiagnostic?.({
+        handlers.current.onPedalDiagnostic?.({
           side: 'center',
           rawKey: 'Left + Right',
           modeLabel: 'Thomann Standby Wake Chord',
@@ -192,25 +199,19 @@ export function useStageControls({
       }
 
       const holdAction =
-        side === 'left'
-          ? settings.pedalLeftHoldAction
-          : settings.pedalRightHoldAction;
-
-      // Zero-latency immediate tap when no Hold action is assigned to this pedal
-      if (!holdAction || holdAction === 'none') {
-        triggerPedalSide(side, normKey, 'tap');
-        return;
-      }
+        side === 'left' ? settings.pedalLeftHoldAction : settings.pedalRightHoldAction;
 
       clearHoldTimer();
-      const holdMs = Math.max(280, Math.min(1500, settings.pedalHoldDurationMs || 500));
-
+      const canHold = holdAction && holdAction !== 'none';
+      const delay = canHold
+        ? Math.max(300, Math.min(1200, settings.pedalHoldDurationMs || 500))
+        : STANDBY_WAKE_CHORD_WINDOW_MS;
       const timerId = window.setTimeout(() => {
         if (activeHoldRef.current && !activeHoldRef.current.cancelledByChord) {
           activeHoldRef.current.holdFired = true;
-          triggerPedalSide(side, normKey, 'hold');
+          triggerPedalSide(side, normKey, canHold ? 'hold' : 'tap');
         }
-      }, holdMs);
+      }, delay);
 
       activeHoldRef.current = {
         side,
@@ -226,7 +227,7 @@ export function useStageControls({
       const pending = activeHoldRef.current;
       if (!pending) return;
 
-      const resolved = resolvePedalKeyInput(e.key, e.code, settings);
+      const resolved = resolvePedalKeyInput(e.key, e.code, handlers.current.settings);
       if (!resolved || resolved.kind !== 'pedal' || resolved.side !== pending.side) {
         return;
       }
@@ -241,21 +242,29 @@ export function useStageControls({
       }
     };
 
+    const resetInput = () => {
+      clearHoldTimer();
+      activeHoldRef.current = null;
+      touchStartRef.current = null;
+      lastTriggerAtRef.current = 0;
+    };
+    window.addEventListener('blur', resetInput);
+    document.addEventListener('visibilitychange', resetInput);
     window.addEventListener('keydown', handleKeyDown, { capture: true });
     window.addEventListener('keyup', handleKeyUp, { capture: true });
     return () => {
-      clearHoldTimer();
-      activeHoldRef.current = null;
+      resetInput();
+      window.removeEventListener('blur', resetInput);
+      document.removeEventListener('visibilitychange', resetInput);
       window.removeEventListener('keydown', handleKeyDown, { capture: true });
       window.removeEventListener('keyup', handleKeyUp, { capture: true });
     };
   }, [
     disabled,
-    settings,
+    settings.pedalProfile,
+    settings.pedalHoldDurationMs,
     emitAction,
     triggerPedalSide,
-    onPedalDiagnostic,
-    onExit,
   ]);
 
   // Web Media Session API (Thomann Pageturn Mode 4 Multimedia Track Controls on iPad/Android/Desktop)
@@ -281,18 +290,10 @@ export function useStageControls({
       }
     };
 
-    safeSet('previoustrack', () =>
-      triggerPedalSide('left', 'MediaTrackPrevious', 'tap'),
-    );
-    safeSet('nexttrack', () =>
-      triggerPedalSide('right', 'MediaTrackNext', 'tap'),
-    );
-    safeSet('play', () =>
-      emitAction('toggleAutoScroll', 'center', 'MediaPlayPause', 'tap'),
-    );
-    safeSet('pause', () =>
-      emitAction('toggleAutoScroll', 'center', 'MediaPlayPause', 'tap'),
-    );
+    safeSet('previoustrack', () => triggerPedalSide('left', 'MediaTrackPrevious', 'tap'));
+    safeSet('nexttrack', () => triggerPedalSide('right', 'MediaTrackNext', 'tap'));
+    safeSet('play', () => emitAction('toggleAutoScroll', 'center', 'MediaPlayPause', 'tap'));
+    safeSet('pause', () => emitAction('toggleAutoScroll', 'center', 'MediaPlayPause', 'tap'));
 
     return () => {
       safeSet('previoustrack', null);
@@ -300,12 +301,7 @@ export function useStageControls({
       safeSet('play', null);
       safeSet('pause', null);
     };
-  }, [
-    disabled,
-    settings.pedalMediaSessionEnabled,
-    triggerPedalSide,
-    emitAction,
-  ]);
+  }, [disabled, settings.pedalMediaSessionEnabled, triggerPedalSide, emitAction]);
 
   // Touch swipe left / right
   const onTouchStart = (e: TouchEvent) => {

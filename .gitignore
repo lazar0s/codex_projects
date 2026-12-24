@@ -1,0 +1,26 @@
+# Dependencies, build output and local test runs
+node_modules/
+dist/
+dist-ssr/
+.vite/
+coverage/
+playwright-report/
+blob-report/
+test-results/
+*.tsbuildinfo
+*.log
+
+# Local configuration and editor files
+.env
+.env.*
+!.env.example
+*.local
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Personal backups and exported songbooks
+*.setlist.json
+*.zip
+backups/

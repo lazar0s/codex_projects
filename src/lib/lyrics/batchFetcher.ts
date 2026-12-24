@@ -8,12 +8,7 @@ import { searchLrclib } from './lrclibProvider';
 import { formatLyricsToChordPro } from './toChordPro';
 import type { LyricsCandidate } from './types';
 
-export type BatchSourceStrategy =
-  | 'auto'
-  | 'all'
-  | 'stixoi.info'
-  | 'greeklyrics.gr'
-  | 'lrclib';
+export type BatchSourceStrategy = 'auto' | 'all' | 'stixoi.info' | 'greeklyrics.gr' | 'lrclib';
 
 export interface ParsedBatchLine {
   id: string;
@@ -24,12 +19,7 @@ export interface ParsedBatchLine {
 }
 
 export type BatchItemStatus =
-  | 'queued'
-  | 'searching'
-  | 'fetching-detail'
-  | 'matched'
-  | 'not-found'
-  | 'error';
+  'queued' | 'searching' | 'fetching-detail' | 'matched' | 'not-found' | 'error';
 
 export interface BatchSongResult {
   id: string;
@@ -56,10 +46,7 @@ const SECTION_HEADER_LINE_RE =
  * `Title - Artist` or `Title — Artist`, trailing durations like `3:45`, or direct song URLs).
  */
 export function parseBatchSongLines(rawInput: string): ParsedBatchLine[] {
-  const lines = rawInput
-    .replace(/\r\n/g, '\n')
-    .replace(/\r/g, '\n')
-    .split('\n');
+  const lines = rawInput.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
 
   const parsed: ParsedBatchLine[] = [];
   let index = 0;
@@ -83,9 +70,7 @@ export function parseBatchSongLines(rawInput: string): ParsedBatchLine[] {
     }
 
     // Strip leading numbering or bullets: "01. ", "2) ", "- ", "• ", "* ", "#3 "
-    cleaned = cleaned
-      .replace(/^(?:#?\d{1,3}\s*[.):\-–—]\s*|[-•*+]\s+)/, '')
-      .trim();
+    cleaned = cleaned.replace(/^(?:#?\d{1,3}\s*[.):\-–—]\s*|[-•*+]\s+)/, '').trim();
 
     // Strip trailing track duration e.g. "(03:45)" or " - 3:45" or " 4:12"
     cleaned = cleaned
@@ -154,11 +139,7 @@ export function rankLyricsCandidates(
       score += 55;
     } else if (fullNorm && cTitle === fullNorm) {
       score += 90;
-    } else if (
-      targetArtist &&
-      cTitle === targetArtist &&
-      cArtist.includes(targetTitle)
-    ) {
+    } else if (targetArtist && cTitle === targetArtist && cArtist.includes(targetTitle)) {
       // Handles "Artist - Title" reversed order gracefully!
       score += 92;
     }
@@ -243,6 +224,9 @@ export async function fetchSingleBatchItem(
   onProgress({ status: 'searching', errorMessage: undefined });
 
   try {
+    signal?.throwIfAborted();
+    if (typeof navigator !== 'undefined' && navigator.onLine === false)
+      throw new Error('Offline. Reconnect and retry.');
     // Direct Greek URL line
     if (isSupportedGreekSongUrl(parsed.query)) {
       onProgress({ status: 'fetching-detail' });
@@ -279,58 +263,47 @@ export async function fetchSingleBatchItem(
     const isGreekQuery = containsGreek(parsed.query);
     let rawCandidates: LyricsCandidate[] = [];
 
-    if (options.strategy === 'stixoi.info' || options.strategy === 'greeklyrics.gr') {
-      const res = await searchGreekLyrics(
-        parsed.query,
-        options.strategy,
-        options.lyricsProxyUrl,
-        signal,
-      );
-      rawCandidates = res.results;
-    } else if (options.strategy === 'lrclib') {
-      rawCandidates = await searchLrclib(parsed.query, signal);
-    } else if (options.strategy === 'all') {
-      const [greekRes, lrcRes] = await Promise.all([
-        searchGreekLyrics('all' === 'all' ? parsed.query : parsed.query, 'all', options.lyricsProxyUrl, signal).catch(
-          () => ({ results: [] as LyricsCandidate[] }),
-        ),
-        searchLrclib(parsed.query, signal).catch(() => [] as LyricsCandidate[]),
-      ]);
-      rawCandidates = isGreekQuery
-        ? [...greekRes.results, ...lrcRes]
-        : [...lrcRes, ...greekRes.results];
-    } else {
-      // 'auto': Greek script queries Greek sources first (fallback LRCLIB);
-      // Latin/Greeklish queries LRCLIB first (fallback Greek sources)
-      if (isGreekQuery) {
-        const greekRes = await searchGreekLyrics(
+    const failures: string[] = [];
+    const search = async (provider: 'greek' | 'lrclib'): Promise<LyricsCandidate[]> => {
+      signal?.throwIfAborted();
+      try {
+        if (provider === 'lrclib') return await searchLrclib(parsed.query, signal);
+        const source =
+          options.strategy === 'stixoi.info' || options.strategy === 'greeklyrics.gr'
+            ? options.strategy
+            : 'all';
+        const response = await searchGreekLyrics(
           parsed.query,
-          'all',
+          source,
           options.lyricsProxyUrl,
           signal,
-        ).catch(() => ({ results: [] as LyricsCandidate[] }));
-        rawCandidates = greekRes.results;
-        if (rawCandidates.length === 0) {
-          rawCandidates = await searchLrclib(parsed.query, signal).catch(
-            () => [] as LyricsCandidate[],
-          );
-        }
-      } else {
-        rawCandidates = await searchLrclib(parsed.query, signal).catch(
-          () => [] as LyricsCandidate[],
         );
-        if (rawCandidates.length === 0) {
-          const greekRes = await searchGreekLyrics(
-            parsed.query,
-            'all',
-            options.lyricsProxyUrl,
-            signal,
-          ).catch(() => ({ results: [] as LyricsCandidate[] }));
-          rawCandidates = greekRes.results;
+        if (
+          !response.proxyAvailable ||
+          (!response.results.length && response.warnings.length)
+        ) {
+          failures.push('Greek source unavailable');
         }
+        return response.results;
+      } catch {
+        signal?.throwIfAborted();
+        failures.push(
+          provider === 'greek' ? 'Greek source unavailable' : 'LRCLIB unavailable',
+        );
+        return [];
       }
-    }
-
+    };
+    const first = isGreekQuery ? 'greek' : 'lrclib';
+    const second = isGreekQuery ? 'lrclib' : 'greek';
+    if (options.strategy === 'all')
+      rawCandidates = (await Promise.all([search(first), search(second)])).flat();
+    else if (options.strategy === 'auto') {
+      rawCandidates = await search(first);
+      if (!rawCandidates.length) rawCandidates = await search(second);
+    } else rawCandidates = await search(options.strategy === 'lrclib' ? 'lrclib' : 'greek');
+    signal?.throwIfAborted();
+    if (!rawCandidates.length && failures.length)
+      throw new Error(failures.join(' · ') + '. Retry later.');
     if (rawCandidates.length === 0) {
       const miss: BatchSongResult = {
         ...baseResult,
@@ -448,9 +421,7 @@ export async function runBatchLyricsQueue(
   };
 
   await Promise.all(
-    Array.from({ length: Math.min(concurrency, parsedLines.length) }, () =>
-      worker(),
-    ),
+    Array.from({ length: Math.min(concurrency, parsedLines.length) }, () => worker()),
   );
 
   return results;

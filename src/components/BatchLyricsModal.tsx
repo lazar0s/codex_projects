@@ -19,7 +19,8 @@ import {
   X,
 } from 'lucide-react';
 import { ChordSheet } from './ChordSheet';
-import { generateId, saveSetlist, saveSong } from '../db/repository';
+import { rewriteHeaders } from '../lib/chordpro/converter';
+import { saveBatch } from '../db/repository';
 import { ALL_KEYS } from '../lib/chordpro/musicTheory';
 import { normalizeForSearch } from '../lib/greekText';
 import {
@@ -46,10 +47,7 @@ interface BatchLyricsModalProps {
   notify: (text: string, tone?: 'success' | 'info' | 'error') => void;
 }
 
-const SOURCE_PILLS: Record<
-  LyricsCandidate['source'],
-  { label: string; className: string }
-> = {
+const SOURCE_PILLS: Record<LyricsCandidate['source'], { label: string; className: string }> = {
   'stixoi.info': {
     label: 'stixoi.info',
     className: 'bg-amber-500/15 text-amber-300 border-amber-400/30',
@@ -84,9 +82,7 @@ export function BatchLyricsModal({
   const [isRunning, setIsRunning] = useState(false);
   const [activePreviewId, setActivePreviewId] = useState<string | null>(null);
   const [previewMode, setPreviewMode] = useState<'rendered' | 'source'>('rendered');
-  const [switchingCandidateId, setSwitchingCandidateId] = useState<string | null>(
-    null,
-  );
+  const [switchingCandidateId, setSwitchingCandidateId] = useState<string | null>(null);
   const [proxyOnline, setProxyOnline] = useState<boolean | null>(null);
 
   // Optional instant setlist creation from batch
@@ -102,10 +98,7 @@ export function BatchLyricsModal({
     [existingSongs],
   );
 
-  const parsedInputLines = useMemo(
-    () => parseBatchSongLines(rawTitlesText),
-    [rawTitlesText],
-  );
+  const parsedInputLines = useMemo(() => parseBatchSongLines(rawTitlesText), [rawTitlesText]);
 
   useEffect(() => {
     let active = true;
@@ -124,26 +117,27 @@ export function BatchLyricsModal({
   }, []);
 
   const updateItemById = (id: string, patch: Partial<BatchSongResult>) => {
-    setItems((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, ...patch } : item)),
-    );
+    setItems((prev) => prev.map((item) => (item.id === id ? { ...item, ...patch } : item)));
   };
 
-  const handleStartBatch = async () => {
-    if (parsedInputLines.length === 0) return;
+  const handleStartBatch = async (retry = false) => {
+    const lines = retry
+      ? items
+          .filter((row) => row.status === 'error' || row.status === 'not-found')
+          .map((row) => row.parsed)
+      : parsedInputLines;
+    if (!lines.length) return;
 
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
 
-    const initialQueue: BatchSongResult[] = parsedInputLines.map((p) => ({
+    const initialQueue: BatchSongResult[] = lines.map((p) => ({
       id: p.id,
       parsed: p,
       status: 'queued',
       selected: false,
-      alreadyInLibrary: existingNormalizedTitles.has(
-        normalizeForSearch(p.titleHint),
-      ),
+      alreadyInLibrary: existingNormalizedTitles.has(normalizeForSearch(p.titleHint)),
       candidates: [],
       selectedCandidateId: null,
       resolvedTitle: p.titleHint,
@@ -151,13 +145,18 @@ export function BatchLyricsModal({
       chordPro: '',
     }));
 
-    setItems(initialQueue);
-    setActivePreviewId(initialQueue[0]?.id ?? null);
+    if (retry) {
+      const queued = new Map(initialQueue.map((row) => [row.id, row]));
+      setItems((prev) => prev.map((row) => queued.get(row.id) ?? row));
+    } else {
+      setItems(initialQueue);
+      setActivePreviewId(initialQueue[0]?.id ?? null);
+    }
     setIsRunning(true);
 
     try {
       const completed = await runBatchLyricsQueue(
-        parsedInputLines,
+        lines,
         {
           strategy,
           defaultKey,
@@ -165,11 +164,13 @@ export function BatchLyricsModal({
           existingLibraryTitlesNormalized: existingNormalizedTitles,
           concurrency: 3,
         },
-        (id, patch) => updateItemById(id, patch),
+        (id, patch) => {
+          if (!controller.signal.aborted) updateItemById(id, patch);
+        },
         controller.signal,
       );
 
-      if (!controller.signal.aborted) {
+      if (!controller.signal.aborted && !retry) {
         const firstMatched = completed.find((r) => r?.status === 'matched');
         if (firstMatched) {
           setActivePreviewId((curr) => {
@@ -180,10 +181,7 @@ export function BatchLyricsModal({
       }
     } catch (err) {
       if (!(err instanceof DOMException && err.name === 'AbortError')) {
-        notify(
-          err instanceof Error ? err.message : 'Batch lyrics fetch stopped.',
-          'error',
-        );
+        notify(err instanceof Error ? err.message : 'Batch lyrics fetch stopped.', 'error');
       }
     } finally {
       if (!controller.signal.aborted) {
@@ -194,6 +192,18 @@ export function BatchLyricsModal({
 
   const handleStopBatch = () => {
     abortRef.current?.abort();
+    setItems((rows) =>
+      rows.map((row) =>
+        ['queued', 'searching', 'fetching-detail'].includes(row.status)
+          ? {
+              ...row,
+              status: 'error',
+              errorMessage: 'Stopped. Retry when ready.',
+              selected: false,
+            }
+          : row,
+      ),
+    );
     setIsRunning(false);
   };
 
@@ -212,35 +222,36 @@ export function BatchLyricsModal({
     const nextParsed = { ...reparsed, id: item.id };
     updateItemById(item.id, { parsed: nextParsed, status: 'searching' });
 
-    await fetchSingleBatchItem(
-      nextParsed,
-      {
-        strategy,
-        defaultKey,
-        lyricsProxyUrl: settings.lyricsProxyUrl,
-        existingLibraryTitlesNormalized: existingNormalizedTitles,
-      },
-      (patch) => updateItemById(item.id, patch),
-    );
-    setActivePreviewId(item.id);
+    setSwitchingCandidateId(item.id);
+    try {
+      await fetchSingleBatchItem(
+        nextParsed,
+        {
+          strategy,
+          defaultKey,
+          lyricsProxyUrl: settings.lyricsProxyUrl,
+          existingLibraryTitlesNormalized: existingNormalizedTitles,
+        },
+        (patch) => updateItemById(item.id, patch),
+      );
+      setActivePreviewId(item.id);
+    } finally {
+      setSwitchingCandidateId(null);
+    }
   };
 
-  const handleSwitchCandidate = async (
-    item: BatchSongResult,
-    candidateId: string,
-  ) => {
+  const handleSwitchCandidate = async (item: BatchSongResult, candidateId: string) => {
     const candidate = item.candidates.find((c) => c.id === candidateId);
     if (!candidate) return;
 
     setSwitchingCandidateId(item.id);
     setActivePreviewId(item.id);
     try {
-      const { resolvedCandidate, chordPro, creditsNote } =
-        await resolveCandidateToBatchFields(
-          candidate,
-          defaultKey,
-          settings.lyricsProxyUrl,
-        );
+      const { resolvedCandidate, chordPro, creditsNote } = await resolveCandidateToBatchFields(
+        candidate,
+        defaultKey,
+        settings.lyricsProxyUrl,
+      );
       const alreadyExists = existingNormalizedTitles.has(
         normalizeForSearch(resolvedCandidate.title),
       );
@@ -253,6 +264,7 @@ export function BatchLyricsModal({
         resolvedCreditsNote: creditsNote,
         resolvedSyncedLyrics: resolvedCandidate.syncedLyrics,
         alreadyInLibrary: alreadyExists,
+        selected: !alreadyExists,
         chordPro,
         candidates: item.candidates.map((c) =>
           c.id === resolvedCandidate.id ? resolvedCandidate : c,
@@ -260,9 +272,7 @@ export function BatchLyricsModal({
       });
     } catch (err) {
       notify(
-        err instanceof Error
-          ? err.message
-          : 'Could not load alternative lyrics match.',
+        err instanceof Error ? err.message : 'Could not load alternative lyrics match.',
         'error',
       );
     } finally {
@@ -296,10 +306,7 @@ export function BatchLyricsModal({
   const stats = useMemo(() => {
     const total = items.length;
     const finished = items.filter(
-      (i) =>
-        i.status === 'matched' ||
-        i.status === 'not-found' ||
-        i.status === 'error',
+      (i) => i.status === 'matched' || i.status === 'not-found' || i.status === 'error',
     ).length;
     const matched = items.filter((i) => i.status === 'matched').length;
     const selected = items.filter(
@@ -319,8 +326,7 @@ export function BatchLyricsModal({
 
     try {
       const defaultBand =
-        settings.activeBandFilter !== 'all' &&
-        settings.activeBandFilter !== 'personal'
+        settings.activeBandFilter !== 'all' && settings.activeBandFilter !== 'personal'
           ? settings.activeBandFilter
           : null;
       const sharedTags = sharedTagsText
@@ -328,47 +334,38 @@ export function BatchLyricsModal({
         .map((t) => t.trim().toLowerCase())
         .filter(Boolean);
 
-      const savedSongIds: string[] = [];
-
-      for (const item of stats.selected) {
-        const created = await saveSong({
-          bandId: defaultBand,
-          title: item.resolvedTitle.trim() || 'Untitled Song',
-          artist: item.resolvedArtist.trim(),
-          key: defaultKey,
-          capo: 0,
-          tempo: null,
-          timeSignature: '4/4',
-          durationSec: item.resolvedDurationSec || 210,
-          tags: sharedTags,
-          notes: item.resolvedCreditsNote || '',
-          defaultScrollSpeed: 1.0,
-          syncedLyrics: item.resolvedSyncedLyrics,
-          content: item.chordPro,
-        });
-        savedSongIds.push(created.id);
-      }
-
-      if (alsoCreateSetlist && savedSongIds.length > 0) {
-        const createdSetlist = await saveSetlist({
-          bandId: defaultBand,
-          name:
-            newSetlistName.trim() ||
-            `Imported Setlist (${new Date().toLocaleDateString()})`,
-          venue: '',
-          gigDate: '',
-          notes: '',
-          items: [
-            { id: generateId('sec'), type: 'section', label: 'Set 1' },
-            ...savedSongIds.map((songId) => ({
-              id: generateId('item'),
-              type: 'song' as const,
-              songId,
-            })),
-          ],
-        });
+      const selected = stats.selected.map((item) => ({
+        bandId: defaultBand,
+        title: item.resolvedTitle.trim() || 'Untitled Song',
+        artist: item.resolvedArtist.trim(),
+        key: defaultKey,
+        capo: 0,
+        tempo: null,
+        timeSignature: '4/4',
+        durationSec: item.resolvedDurationSec || 210,
+        tags: sharedTags,
+        notes: item.resolvedCreditsNote || '',
+        defaultScrollSpeed: 1.0,
+        syncedLyrics: item.resolvedSyncedLyrics,
+        content: rewriteHeaders(item.chordPro, { key: defaultKey }),
+      }));
+      const createdSetlist = await saveBatch(
+        selected,
+        alsoCreateSetlist
+          ? {
+              bandId: defaultBand,
+              name:
+                newSetlistName.trim() ||
+                `Imported Setlist (${new Date().toLocaleDateString()})`,
+              venue: '',
+              gigDate: '',
+              notes: '',
+            }
+          : undefined,
+      );
+      if (createdSetlist) {
         notify(
-          `Saved ${savedSongIds.length} songs and created "${createdSetlist.name}".`,
+          `Saved ${selected.length} songs and created "${createdSetlist.name}".`,
           'success',
         );
         onClose();
@@ -377,11 +374,16 @@ export function BatchLyricsModal({
       }
 
       notify(
-        `Added ${savedSongIds.length} song${savedSongIds.length === 1 ? '' : 's'} to Song Library.`,
+        `Added ${selected.length} song${selected.length === 1 ? '' : 's'} to Song Library.`,
         'success',
       );
       onClose();
       navigate({ view: 'songs' });
+    } catch {
+      notify(
+        'Batch save failed. No songs or setlist were added. Your selection is ready to retry.',
+        'error',
+      );
     } finally {
       setSavingBatch(false);
     }
@@ -392,9 +394,7 @@ export function BatchLyricsModal({
       .filter((i) => i.status === 'matched')
       .every((i) => i.selected);
     setItems((prev) =>
-      prev.map((i) =>
-        i.status === 'matched' ? { ...i, selected: !allMatchedSelected } : i,
-      ),
+      prev.map((i) => (i.status === 'matched' ? { ...i, selected: !allMatchedSelected } : i)),
     );
   };
 
@@ -413,7 +413,8 @@ export function BatchLyricsModal({
               </h2>
               {settings.showHelperText && (
                 <p className="text-xs text-slate-400">
-                  Enter one title per line (<code>Title</code> or <code>Title - Artist</code>) to fetch &amp; format an entire repertoire at once.
+                  Enter one title per line (<code>Title</code> or <code>Title - Artist</code>)
+                  to fetch &amp; format an entire repertoire at once.
                 </p>
               )}
             </div>
@@ -507,10 +508,9 @@ export function BatchLyricsModal({
                   Lyrics Source Strategy
                 </label>
                 <select
+                  aria-label="Lyrics source strategy"
                   value={strategy}
-                  onChange={(e) =>
-                    setStrategy(e.target.value as BatchSourceStrategy)
-                  }
+                  onChange={(e) => setStrategy(e.target.value as BatchSourceStrategy)}
                   className="w-full rounded-xl border border-white/10 bg-[#151c29] px-3 py-1.5 text-xs text-white focus:outline-none"
                 >
                   <option value="auto">
@@ -528,6 +528,7 @@ export function BatchLyricsModal({
                   Default Key
                 </label>
                 <select
+                  disabled={isRunning || !!switchingCandidateId}
                   value={defaultKey}
                   onChange={(e) => setDefaultKey(e.target.value)}
                   className="w-full rounded-xl border border-white/10 bg-[#151c29] px-2.5 py-1.5 text-xs text-white focus:outline-none"
@@ -553,6 +554,17 @@ export function BatchLyricsModal({
               </div>
             </div>
 
+            {!isRunning &&
+              items.some((row) => row.status === 'error' || row.status === 'not-found') && (
+                <button
+                  type="button"
+                  className="w-full rounded-xl border border-amber-400/40 text-amber-300 p-2 text-sm"
+                  disabled={savingBatch || !!switchingCandidateId}
+                  onClick={() => void handleStartBatch(true)}
+                >
+                  Retry unresolved rows
+                </button>
+              )}
             {isRunning ? (
               <button
                 type="button"
@@ -565,8 +577,14 @@ export function BatchLyricsModal({
             ) : (
               <button
                 type="button"
-                onClick={() => void handleStartBatch()}
-                disabled={parsedInputLines.length === 0}
+                onClick={() => {
+                  if (
+                    !stats.matched ||
+                    window.confirm('Start a new search and replace all reviewed matches?')
+                  )
+                    void handleStartBatch();
+                }}
+                disabled={!parsedInputLines.length || savingBatch || !!switchingCandidateId}
                 className="w-full flex items-center justify-center gap-2 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-40 py-2.5 text-xs font-bold text-slate-950 cursor-pointer"
               >
                 <Search className="h-4 w-4" />
@@ -616,9 +634,7 @@ export function BatchLyricsModal({
                   const activeCandidate = item.candidates.find(
                     (c) => c.id === item.selectedCandidateId,
                   );
-                  const badge = activeCandidate
-                    ? SOURCE_PILLS[activeCandidate.source]
-                    : null;
+                  const badge = activeCandidate ? SOURCE_PILLS[activeCandidate.source] : null;
                   const extUrls = buildExternalGreekSearchUrls(item.parsed.query);
 
                   return (
@@ -669,8 +685,7 @@ export function BatchLyricsModal({
                                 {badge.label}
                               </span>
                             )}
-                            {(item.status === 'not-found' ||
-                              item.status === 'error') && (
+                            {(item.status === 'not-found' || item.status === 'error') && (
                               <span className="inline-flex items-center gap-1 rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300 shrink-0">
                                 <AlertCircle className="h-3 w-3" />
                                 {item.status === 'not-found' ? 'Not Found' : 'Error'}
@@ -692,11 +707,13 @@ export function BatchLyricsModal({
 
                           {/* Alternative candidate switcher */}
                           {item.candidates.length > 1 && (
-                            <div
-                              className="mt-2"
-                              onClick={(e) => e.stopPropagation()}
-                            >
+                            <div className="mt-2" onClick={(e) => e.stopPropagation()}>
                               <select
+                                disabled={
+                                  !!switchingCandidateId ||
+                                  savingBatch ||
+                                  item.status === 'fetching-detail'
+                                }
                                 value={item.selectedCandidateId ?? ''}
                                 onChange={(e) =>
                                   void handleSwitchCandidate(item, e.target.value)
@@ -713,7 +730,9 @@ export function BatchLyricsModal({
                             </div>
                           )}
 
-                          {/* Retry or Browser search on Not Found */}
+                          {item.errorMessage && (
+                            <p className="mt-1 text-xs text-rose-300">{item.errorMessage}</p>
+                          )}
                           {(item.status === 'not-found' || item.status === 'error') && (
                             <div
                               className="mt-2 flex items-center gap-2 text-[11px]"
@@ -721,6 +740,7 @@ export function BatchLyricsModal({
                             >
                               <button
                                 type="button"
+                                disabled={isRunning || savingBatch || !!switchingCandidateId}
                                 onClick={() => void handleRetrySingleRow(item)}
                                 className="inline-flex items-center gap-1 rounded bg-white/8 hover:bg-white/15 px-2 py-0.5 text-slate-200 cursor-pointer"
                               >
@@ -758,9 +778,7 @@ export function BatchLyricsModal({
                   type="button"
                   onClick={() => setPreviewMode('rendered')}
                   className={`flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium cursor-pointer ${
-                    previewMode === 'rendered'
-                      ? 'bg-white/12 text-white'
-                      : 'text-slate-400'
+                    previewMode === 'rendered' ? 'bg-white/12 text-white' : 'text-slate-400'
                   }`}
                 >
                   <Eye className="h-3 w-3" />
@@ -770,9 +788,7 @@ export function BatchLyricsModal({
                   type="button"
                   onClick={() => setPreviewMode('source')}
                   className={`flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium cursor-pointer ${
-                    previewMode === 'source'
-                      ? 'bg-white/12 text-white'
-                      : 'text-slate-400'
+                    previewMode === 'source' ? 'bg-white/12 text-white' : 'text-slate-400'
                   }`}
                 >
                   <Code2 className="h-3 w-3" />
@@ -850,7 +866,12 @@ export function BatchLyricsModal({
             <button
               type="button"
               onClick={() => void handleSaveSelectedBatch()}
-              disabled={stats.selected.length === 0 || savingBatch || isRunning}
+              disabled={
+                stats.selected.length === 0 ||
+                savingBatch ||
+                isRunning ||
+                !!switchingCandidateId
+              }
               className="flex items-center gap-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-40 px-5 py-2 text-xs font-bold text-slate-950 cursor-pointer"
             >
               <Check className="h-4 w-4" />
