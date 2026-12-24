@@ -1,0 +1,866 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  Check,
+  CheckSquare,
+  ClipboardPaste,
+  Code2,
+  ExternalLink,
+  Eye,
+  Layers,
+  ListMusic,
+  Loader2,
+  RefreshCw,
+  Search,
+  Square,
+  Upload,
+  Wifi,
+  WifiOff,
+  X,
+} from 'lucide-react';
+import { ChordSheet } from './ChordSheet';
+import { generateId, saveSetlist, saveSong } from '../db/repository';
+import { ALL_KEYS } from '../lib/chordpro/musicTheory';
+import { normalizeForSearch } from '../lib/greekText';
+import {
+  fetchSingleBatchItem,
+  parseBatchSongLines,
+  resolveCandidateToBatchFields,
+  runBatchLyricsQueue,
+  type BatchSongResult,
+  type BatchSourceStrategy,
+} from '../lib/lyrics/batchFetcher';
+import {
+  buildExternalGreekSearchUrls,
+  resolveGreekProxyBaseUrl,
+} from '../lib/lyrics/greekProxyProvider';
+import type { LyricsCandidate } from '../lib/lyrics/types';
+import type { Route } from '../hooks/useHashRoute';
+import type { AppSettings, Song } from '../types/models';
+
+interface BatchLyricsModalProps {
+  existingSongs: Song[];
+  settings: AppSettings;
+  onClose: () => void;
+  navigate: (route: Route) => void;
+  notify: (text: string, tone?: 'success' | 'info' | 'error') => void;
+}
+
+const SOURCE_PILLS: Record<
+  LyricsCandidate['source'],
+  { label: string; className: string }
+> = {
+  'stixoi.info': {
+    label: 'stixoi.info',
+    className: 'bg-amber-500/15 text-amber-300 border-amber-400/30',
+  },
+  'greeklyrics.gr': {
+    label: 'greeklyrics.gr',
+    className: 'bg-sky-500/15 text-sky-300 border-sky-400/30',
+  },
+  lrclib: {
+    label: 'LRCLIB',
+    className: 'bg-emerald-500/15 text-emerald-300 border-emerald-400/30',
+  },
+  paste: {
+    label: 'Paste',
+    className: 'bg-purple-500/15 text-purple-300 border-purple-400/30',
+  },
+};
+
+export function BatchLyricsModal({
+  existingSongs,
+  settings,
+  onClose,
+  navigate,
+  notify,
+}: BatchLyricsModalProps) {
+  const [rawTitlesText, setRawTitlesText] = useState('');
+  const [strategy, setStrategy] = useState<BatchSourceStrategy>('auto');
+  const [defaultKey, setDefaultKey] = useState('Am');
+  const [sharedTagsText, setSharedTagsText] = useState('');
+
+  const [items, setItems] = useState<BatchSongResult[]>([]);
+  const [isRunning, setIsRunning] = useState(false);
+  const [activePreviewId, setActivePreviewId] = useState<string | null>(null);
+  const [previewMode, setPreviewMode] = useState<'rendered' | 'source'>('rendered');
+  const [switchingCandidateId, setSwitchingCandidateId] = useState<string | null>(
+    null,
+  );
+  const [proxyOnline, setProxyOnline] = useState<boolean | null>(null);
+
+  // Optional instant setlist creation from batch
+  const [alsoCreateSetlist, setAlsoCreateSetlist] = useState(false);
+  const [newSetlistName, setNewSetlistName] = useState('');
+  const [savingBatch, setSavingBatch] = useState(false);
+
+  const abortRef = useRef<AbortController | null>(null);
+  const txtFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const existingNormalizedTitles = useMemo(
+    () => new Set(existingSongs.map((s) => normalizeForSearch(s.title))),
+    [existingSongs],
+  );
+
+  const parsedInputLines = useMemo(
+    () => parseBatchSongLines(rawTitlesText),
+    [rawTitlesText],
+  );
+
+  useEffect(() => {
+    let active = true;
+    resolveGreekProxyBaseUrl(settings.lyricsProxyUrl).then((base) => {
+      if (active) setProxyOnline(Boolean(base));
+    });
+    return () => {
+      active = false;
+    };
+  }, [settings.lyricsProxyUrl]);
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
+
+  const updateItemById = (id: string, patch: Partial<BatchSongResult>) => {
+    setItems((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, ...patch } : item)),
+    );
+  };
+
+  const handleStartBatch = async () => {
+    if (parsedInputLines.length === 0) return;
+
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    const initialQueue: BatchSongResult[] = parsedInputLines.map((p) => ({
+      id: p.id,
+      parsed: p,
+      status: 'queued',
+      selected: false,
+      alreadyInLibrary: existingNormalizedTitles.has(
+        normalizeForSearch(p.titleHint),
+      ),
+      candidates: [],
+      selectedCandidateId: null,
+      resolvedTitle: p.titleHint,
+      resolvedArtist: p.artistHint,
+      chordPro: '',
+    }));
+
+    setItems(initialQueue);
+    setActivePreviewId(initialQueue[0]?.id ?? null);
+    setIsRunning(true);
+
+    try {
+      const completed = await runBatchLyricsQueue(
+        parsedInputLines,
+        {
+          strategy,
+          defaultKey,
+          lyricsProxyUrl: settings.lyricsProxyUrl,
+          existingLibraryTitlesNormalized: existingNormalizedTitles,
+          concurrency: 3,
+        },
+        (id, patch) => updateItemById(id, patch),
+        controller.signal,
+      );
+
+      if (!controller.signal.aborted) {
+        const firstMatched = completed.find((r) => r?.status === 'matched');
+        if (firstMatched) {
+          setActivePreviewId((curr) => {
+            const currentItem = completed.find((c) => c?.id === curr);
+            return currentItem?.status === 'matched' ? curr : firstMatched.id;
+          });
+        }
+      }
+    } catch (err) {
+      if (!(err instanceof DOMException && err.name === 'AbortError')) {
+        notify(
+          err instanceof Error ? err.message : 'Batch lyrics fetch stopped.',
+          'error',
+        );
+      }
+    } finally {
+      if (!controller.signal.aborted) {
+        setIsRunning(false);
+      }
+    }
+  };
+
+  const handleStopBatch = () => {
+    abortRef.current?.abort();
+    setIsRunning(false);
+  };
+
+  const handleRetrySingleRow = async (item: BatchSongResult) => {
+    const updatedQuery = window.prompt(
+      'Refine search title / artist for this song:',
+      item.parsed.query,
+    );
+    if (updatedQuery === null || !updatedQuery.trim()) return;
+
+    const reparsed = parseBatchSongLines(updatedQuery.trim())[0] ?? {
+      ...item.parsed,
+      query: updatedQuery.trim(),
+      titleHint: updatedQuery.trim(),
+    };
+    const nextParsed = { ...reparsed, id: item.id };
+    updateItemById(item.id, { parsed: nextParsed, status: 'searching' });
+
+    await fetchSingleBatchItem(
+      nextParsed,
+      {
+        strategy,
+        defaultKey,
+        lyricsProxyUrl: settings.lyricsProxyUrl,
+        existingLibraryTitlesNormalized: existingNormalizedTitles,
+      },
+      (patch) => updateItemById(item.id, patch),
+    );
+    setActivePreviewId(item.id);
+  };
+
+  const handleSwitchCandidate = async (
+    item: BatchSongResult,
+    candidateId: string,
+  ) => {
+    const candidate = item.candidates.find((c) => c.id === candidateId);
+    if (!candidate) return;
+
+    setSwitchingCandidateId(item.id);
+    setActivePreviewId(item.id);
+    try {
+      const { resolvedCandidate, chordPro, creditsNote } =
+        await resolveCandidateToBatchFields(
+          candidate,
+          defaultKey,
+          settings.lyricsProxyUrl,
+        );
+      const alreadyExists = existingNormalizedTitles.has(
+        normalizeForSearch(resolvedCandidate.title),
+      );
+      updateItemById(item.id, {
+        status: 'matched',
+        selectedCandidateId: resolvedCandidate.id,
+        resolvedTitle: resolvedCandidate.title || item.parsed.titleHint,
+        resolvedArtist: resolvedCandidate.artist || item.parsed.artistHint,
+        resolvedDurationSec: resolvedCandidate.durationSec,
+        resolvedCreditsNote: creditsNote,
+        resolvedSyncedLyrics: resolvedCandidate.syncedLyrics,
+        alreadyInLibrary: alreadyExists,
+        chordPro,
+        candidates: item.candidates.map((c) =>
+          c.id === resolvedCandidate.id ? resolvedCandidate : c,
+        ),
+      });
+    } catch (err) {
+      notify(
+        err instanceof Error
+          ? err.message
+          : 'Could not load alternative lyrics match.',
+        'error',
+      );
+    } finally {
+      setSwitchingCandidateId(null);
+    }
+  };
+
+  const handlePasteClipboard = async () => {
+    try {
+      const clip = await navigator.clipboard.readText();
+      if (!clip.trim()) {
+        notify('Clipboard is empty.', 'info');
+        return;
+      }
+      setRawTitlesText((prev) =>
+        prev.trim() ? `${prev.trimEnd()}\n${clip.trim()}` : clip.trim(),
+      );
+    } catch {
+      notify('Press Ctrl+V / Cmd+V inside the titles box.', 'info');
+    }
+  };
+
+  const handleImportTxtList = async (file: File | undefined) => {
+    if (!file) return;
+    const text = await file.text();
+    setRawTitlesText((prev) =>
+      prev.trim() ? `${prev.trimEnd()}\n${text.trim()}` : text.trim(),
+    );
+  };
+
+  const stats = useMemo(() => {
+    const total = items.length;
+    const finished = items.filter(
+      (i) =>
+        i.status === 'matched' ||
+        i.status === 'not-found' ||
+        i.status === 'error',
+    ).length;
+    const matched = items.filter((i) => i.status === 'matched').length;
+    const selected = items.filter(
+      (i) => i.selected && i.status === 'matched' && i.chordPro.trim().length > 0,
+    );
+    return { total, finished, matched, selected };
+  }, [items]);
+
+  const activeItem = useMemo(
+    () => items.find((i) => i.id === activePreviewId) ?? null,
+    [items, activePreviewId],
+  );
+
+  const handleSaveSelectedBatch = async () => {
+    if (stats.selected.length === 0) return;
+    setSavingBatch(true);
+
+    try {
+      const defaultBand =
+        settings.activeBandFilter !== 'all' &&
+        settings.activeBandFilter !== 'personal'
+          ? settings.activeBandFilter
+          : null;
+      const sharedTags = sharedTagsText
+        .split(',')
+        .map((t) => t.trim().toLowerCase())
+        .filter(Boolean);
+
+      const savedSongIds: string[] = [];
+
+      for (const item of stats.selected) {
+        const created = await saveSong({
+          bandId: defaultBand,
+          title: item.resolvedTitle.trim() || 'Untitled Song',
+          artist: item.resolvedArtist.trim(),
+          key: defaultKey,
+          capo: 0,
+          tempo: null,
+          timeSignature: '4/4',
+          durationSec: item.resolvedDurationSec || 210,
+          tags: sharedTags,
+          notes: item.resolvedCreditsNote || '',
+          defaultScrollSpeed: 1.0,
+          syncedLyrics: item.resolvedSyncedLyrics,
+          content: item.chordPro,
+        });
+        savedSongIds.push(created.id);
+      }
+
+      if (alsoCreateSetlist && savedSongIds.length > 0) {
+        const createdSetlist = await saveSetlist({
+          bandId: defaultBand,
+          name:
+            newSetlistName.trim() ||
+            `Imported Setlist (${new Date().toLocaleDateString()})`,
+          venue: '',
+          gigDate: '',
+          notes: '',
+          items: [
+            { id: generateId('sec'), type: 'section', label: 'Set 1' },
+            ...savedSongIds.map((songId) => ({
+              id: generateId('item'),
+              type: 'song' as const,
+              songId,
+            })),
+          ],
+        });
+        notify(
+          `Saved ${savedSongIds.length} songs and created "${createdSetlist.name}".`,
+          'success',
+        );
+        onClose();
+        navigate({ view: 'setlist-detail', setlistId: createdSetlist.id });
+        return;
+      }
+
+      notify(
+        `Added ${savedSongIds.length} song${savedSongIds.length === 1 ? '' : 's'} to Song Library.`,
+        'success',
+      );
+      onClose();
+      navigate({ view: 'songs' });
+    } finally {
+      setSavingBatch(false);
+    }
+  };
+
+  const toggleAllMatched = () => {
+    const allMatchedSelected = items
+      .filter((i) => i.status === 'matched')
+      .every((i) => i.selected);
+    setItems((prev) =>
+      prev.map((i) =>
+        i.status === 'matched' ? { ...i, selected: !allMatchedSelected } : i,
+      ),
+    );
+  };
+
+  return (
+    <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 md:p-6 backdrop-blur-sm">
+      <div className="flex h-[92vh] w-full max-w-6xl flex-col rounded-2xl border border-white/12 bg-[#111622] shadow-2xl overflow-hidden">
+        {/* Header */}
+        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 border-b border-white/10 bg-[#0e131d]">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/15 border border-amber-400/30">
+              <Layers className="h-5 w-5 text-amber-400" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-white">
+                Batch Fetch Multiple Song Lyrics
+              </h2>
+              {settings.showHelperText && (
+                <p className="text-xs text-slate-400">
+                  Enter one title per line (<code>Title</code> or <code>Title - Artist</code>) to fetch &amp; format an entire repertoire at once.
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {proxyOnline !== null && (
+              <span
+                className={`hidden sm:inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium ${
+                  proxyOnline
+                    ? 'border-emerald-400/30 bg-emerald-500/12 text-emerald-300'
+                    : 'border-amber-400/30 bg-amber-500/12 text-amber-300'
+                }`}
+              >
+                {proxyOnline ? (
+                  <>
+                    <Wifi className="h-3 w-3" />
+                    Greek Proxy Online
+                  </>
+                ) : (
+                  <>
+                    <WifiOff className="h-3 w-3" />
+                    LRCLIB Only (Run npm run proxy for GR)
+                  </>
+                )}
+              </span>
+            )}
+            <button
+              onClick={onClose}
+              className="rounded-xl p-1.5 text-slate-400 hover:bg-white/10 hover:text-white cursor-pointer"
+              aria-label="Close batch lyrics fetcher"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Main Three-Zone Layout: Input (Left) | Results Queue (Middle) | Preview (Right) */}
+        <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 min-h-0 overflow-hidden">
+          {/* Column 1: Multi-Title Input & Options */}
+          <div className="lg:col-span-4 flex flex-col min-h-0 border-b lg:border-b-0 lg:border-r border-white/8 bg-[#101521] p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-white">
+                Song Titles ({parsedInputLines.length})
+              </span>
+              <div className="flex items-center gap-1.5">
+                <input
+                  ref={txtFileInputRef}
+                  type="file"
+                  accept=".txt"
+                  className="hidden"
+                  onChange={(e) => {
+                    void handleImportTxtList(e.target.files?.[0]);
+                    e.target.value = '';
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => txtFileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#151c29] hover:bg-white/10 px-2 py-1 text-[11px] text-slate-300 cursor-pointer"
+                  title="Load titles from a .txt file"
+                >
+                  <Upload className="h-3 w-3" />
+                  .txt
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handlePasteClipboard()}
+                  className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#151c29] hover:bg-white/10 px-2 py-1 text-[11px] text-slate-300 cursor-pointer"
+                >
+                  <ClipboardPaste className="h-3 w-3" />
+                  Paste
+                </button>
+              </div>
+            </div>
+
+            <textarea
+              value={rawTitlesText}
+              onChange={(e) => setRawTitlesText(e.target.value)}
+              placeholder={
+                settings.showHelperText
+                  ? `One song per line, e.g.:\nΣυννεφιασμένη Κυριακή - Βασίλης Τσιτσάνης\nΦραγκοσυριανή - Μάρκος Βαμβακάρης\nΤο δίχτυ\nLosing My Religion - R.E.M.`
+                  : 'One song title per line...'
+              }
+              className="flex-1 min-h-[120px] w-full resize-none rounded-xl border border-white/10 bg-[#0b0e14] p-3 font-mono text-xs leading-relaxed text-slate-200 placeholder:text-slate-600 focus:border-amber-400/60 focus:outline-none"
+            />
+
+            <div className="grid grid-cols-2 gap-2">
+              <div className="col-span-2">
+                <label className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
+                  Lyrics Source Strategy
+                </label>
+                <select
+                  value={strategy}
+                  onChange={(e) =>
+                    setStrategy(e.target.value as BatchSourceStrategy)
+                  }
+                  className="w-full rounded-xl border border-white/10 bg-[#151c29] px-3 py-1.5 text-xs text-white focus:outline-none"
+                >
+                  <option value="auto">
+                    Smart Auto (Greek → stixoi/greeklyrics, Intl → LRCLIB)
+                  </option>
+                  <option value="all">Search All Sources</option>
+                  <option value="stixoi.info">stixoi.info Only</option>
+                  <option value="greeklyrics.gr">greeklyrics.gr Only</option>
+                  <option value="lrclib">LRCLIB Only</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
+                  Default Key
+                </label>
+                <select
+                  value={defaultKey}
+                  onChange={(e) => setDefaultKey(e.target.value)}
+                  className="w-full rounded-xl border border-white/10 bg-[#151c29] px-2.5 py-1.5 text-xs text-white focus:outline-none"
+                >
+                  {ALL_KEYS.map((k) => (
+                    <option key={k} value={k}>
+                      {k}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
+                  Shared Tags
+                </label>
+                <input
+                  value={sharedTagsText}
+                  onChange={(e) => setSharedTagsText(e.target.value)}
+                  placeholder="λαϊκά, gig"
+                  className="w-full rounded-xl border border-white/10 bg-[#151c29] px-2.5 py-1.5 text-xs text-white placeholder:text-slate-500 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            {isRunning ? (
+              <button
+                type="button"
+                onClick={handleStopBatch}
+                className="w-full flex items-center justify-center gap-2 rounded-xl border border-rose-400/40 bg-rose-500/20 hover:bg-rose-500/30 py-2.5 text-xs font-bold text-rose-200 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+                Stop Fetching ({stats.finished}/{stats.total})
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void handleStartBatch()}
+                disabled={parsedInputLines.length === 0}
+                className="w-full flex items-center justify-center gap-2 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-40 py-2.5 text-xs font-bold text-slate-950 cursor-pointer"
+              >
+                <Search className="h-4 w-4" />
+                Fetch {parsedInputLines.length || ''} Song Lyrics
+              </button>
+            )}
+          </div>
+
+          {/* Column 2: Batch Queue & Match Selector */}
+          <div className="lg:col-span-4 flex flex-col min-h-0 border-b lg:border-b-0 lg:border-r border-white/8 bg-[#121722]">
+            <div className="flex items-center justify-between px-4 py-2.5 border-b border-white/8 bg-[#0e131d]">
+              <span className="text-xs font-semibold text-white">
+                Matches ({stats.matched}/{stats.total})
+              </span>
+              {stats.matched > 0 && (
+                <button
+                  type="button"
+                  onClick={toggleAllMatched}
+                  className="text-[11px] font-medium text-amber-300 hover:underline cursor-pointer"
+                >
+                  Toggle Select All
+                </button>
+              )}
+            </div>
+
+            {/* Progress Strip */}
+            {stats.total > 0 && (
+              <div className="h-1 w-full bg-white/6 shrink-0">
+                <div
+                  className="h-full bg-amber-400 transition-all duration-200"
+                  style={{
+                    width: `${Math.round((stats.finished / stats.total) * 100)}%`,
+                  }}
+                />
+              </div>
+            )}
+
+            <div className="flex-1 overflow-y-auto p-3 space-y-2">
+              {items.length === 0 ? (
+                <div className="py-12 px-4 text-center text-xs text-slate-500">
+                  Enter multiple song titles on the left and click{' '}
+                  <strong>Fetch Song Lyrics</strong>.
+                </div>
+              ) : (
+                items.map((item) => {
+                  const active = item.id === activePreviewId;
+                  const activeCandidate = item.candidates.find(
+                    (c) => c.id === item.selectedCandidateId,
+                  );
+                  const badge = activeCandidate
+                    ? SOURCE_PILLS[activeCandidate.source]
+                    : null;
+                  const extUrls = buildExternalGreekSearchUrls(item.parsed.query);
+
+                  return (
+                    <div
+                      key={item.id}
+                      onClick={() => setActivePreviewId(item.id)}
+                      className={`rounded-xl border p-3 transition-colors cursor-pointer ${
+                        active
+                          ? 'border-amber-400/50 bg-amber-500/10'
+                          : 'border-white/8 bg-[#151c29] hover:border-white/20'
+                      }`}
+                    >
+                      <div className="flex items-start gap-2.5">
+                        {/* Selection Checkbox */}
+                        <button
+                          type="button"
+                          disabled={item.status !== 'matched'}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            updateItemById(item.id, { selected: !item.selected });
+                          }}
+                          className="mt-0.5 text-amber-400 disabled:opacity-25 cursor-pointer"
+                        >
+                          {item.selected ? (
+                            <CheckSquare className="h-4 w-4" />
+                          ) : (
+                            <Square className="h-4 w-4 text-slate-500" />
+                          )}
+                        </button>
+
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="text-xs font-bold text-white truncate">
+                              {item.resolvedTitle}
+                            </span>
+
+                            {item.status === 'queued' && (
+                              <span className="text-[10px] text-slate-500">Queued</span>
+                            )}
+                            {(item.status === 'searching' ||
+                              item.status === 'fetching-detail') && (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-400 shrink-0" />
+                            )}
+                            {item.status === 'matched' && badge && (
+                              <span
+                                className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-semibold ${badge.className}`}
+                              >
+                                {badge.label}
+                              </span>
+                            )}
+                            {(item.status === 'not-found' ||
+                              item.status === 'error') && (
+                              <span className="inline-flex items-center gap-1 rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300 shrink-0">
+                                <AlertCircle className="h-3 w-3" />
+                                {item.status === 'not-found' ? 'Not Found' : 'Error'}
+                              </span>
+                            )}
+                          </div>
+
+                          {item.resolvedArtist && (
+                            <div className="text-[11px] text-slate-400 truncate mt-0.5">
+                              {item.resolvedArtist}
+                            </div>
+                          )}
+
+                          {item.alreadyInLibrary && item.status === 'matched' && (
+                            <div className="mt-1 inline-block rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-300">
+                              Already in Library (unchecked to avoid duplicate)
+                            </div>
+                          )}
+
+                          {/* Alternative candidate switcher */}
+                          {item.candidates.length > 1 && (
+                            <div
+                              className="mt-2"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <select
+                                value={item.selectedCandidateId ?? ''}
+                                onChange={(e) =>
+                                  void handleSwitchCandidate(item, e.target.value)
+                                }
+                                className="w-full rounded-lg border border-white/10 bg-[#111622] px-2 py-1 text-[11px] text-slate-300 focus:outline-none"
+                              >
+                                {item.candidates.map((c) => (
+                                  <option key={c.id} value={c.id}>
+                                    [{c.source}] {c.title}
+                                    {c.artist ? ` — ${c.artist}` : ''}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          )}
+
+                          {/* Retry or Browser search on Not Found */}
+                          {(item.status === 'not-found' || item.status === 'error') && (
+                            <div
+                              className="mt-2 flex items-center gap-2 text-[11px]"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => void handleRetrySingleRow(item)}
+                                className="inline-flex items-center gap-1 rounded bg-white/8 hover:bg-white/15 px-2 py-0.5 text-slate-200 cursor-pointer"
+                              >
+                                <RefreshCw className="h-3 w-3" />
+                                Edit &amp; Retry
+                              </button>
+                              <a
+                                href={extUrls.stixoiUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-amber-300 hover:underline"
+                              >
+                                stixoi.info
+                                <ExternalLink className="h-3 w-3" />
+                              </a>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+
+          {/* Column 3: Live ChordPro Preview of Selected Item */}
+          <div className="lg:col-span-4 flex flex-col min-h-0 bg-[#0d111a]">
+            <div className="flex items-center justify-between px-4 py-2.5 border-b border-white/8 bg-[#0e131d]">
+              <span className="text-xs font-semibold text-white truncate">
+                {activeItem ? activeItem.resolvedTitle : 'Preview'}
+              </span>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setPreviewMode('rendered')}
+                  className={`flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium cursor-pointer ${
+                    previewMode === 'rendered'
+                      ? 'bg-white/12 text-white'
+                      : 'text-slate-400'
+                  }`}
+                >
+                  <Eye className="h-3 w-3" />
+                  Sheet
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewMode('source')}
+                  className={`flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium cursor-pointer ${
+                    previewMode === 'source'
+                      ? 'bg-white/12 text-white'
+                      : 'text-slate-400'
+                  }`}
+                >
+                  <Code2 className="h-3 w-3" />
+                  ChordPro
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4">
+              {switchingCandidateId && activeItem?.id === switchingCandidateId ? (
+                <div className="flex flex-col items-center justify-center h-full py-10 text-slate-400">
+                  <Loader2 className="h-5 w-5 animate-spin text-amber-400 mb-2" />
+                  <span className="text-xs">Loading selected match...</span>
+                </div>
+              ) : activeItem?.chordPro ? (
+                previewMode === 'rendered' ? (
+                  <ChordSheet
+                    content={activeItem.chordPro}
+                    originalKey={defaultKey}
+                    showChords={settings.showChords}
+                    showSectionLabels={settings.showSectionLabels}
+                    showChorusHighlight={settings.showChorusHighlight}
+                    showSongComments={settings.showSongComments}
+                    showHelperText={settings.showHelperText}
+                    fontSize={14}
+                    chordColor={settings.chordColor}
+                    chorusBorderColor={settings.chorusBorderColor}
+                    theme="studio"
+                  />
+                ) : (
+                  <pre className="whitespace-pre-wrap font-mono text-xs leading-relaxed text-slate-200">
+                    {activeItem.chordPro}
+                  </pre>
+                )
+              ) : (
+                <div className="flex items-center justify-center h-full py-10 text-center text-xs text-slate-500">
+                  Select a matched song in the middle column to inspect its formatted lyrics.
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Footer: Optional Instant Setlist Creation + Save Selected */}
+        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-t border-white/10 bg-[#0e131d]">
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={alsoCreateSetlist}
+                onChange={(e) => setAlsoCreateSetlist(e.target.checked)}
+                className="accent-amber-500"
+              />
+              <ListMusic className="h-3.5 w-3.5 text-amber-400" />
+              Also create a Setlist from these songs
+            </label>
+            {alsoCreateSetlist && (
+              <input
+                value={newSetlistName}
+                onChange={(e) => setNewSetlistName(e.target.value)}
+                placeholder="Setlist name (e.g. Friday Gig)"
+                className="rounded-lg border border-white/12 bg-[#151c29] px-3 py-1.5 text-xs text-white placeholder:text-slate-500 focus:outline-none"
+              />
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 ml-auto">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-xl border border-white/12 px-4 py-2 text-xs font-medium text-slate-300 hover:bg-white/6 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSaveSelectedBatch()}
+              disabled={stats.selected.length === 0 || savingBatch || isRunning}
+              className="flex items-center gap-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-40 px-5 py-2 text-xs font-bold text-slate-950 cursor-pointer"
+            >
+              <Check className="h-4 w-4" />
+              {savingBatch
+                ? 'Saving...'
+                : `Save ${stats.selected.length} Song${stats.selected.length === 1 ? '' : 's'}`}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

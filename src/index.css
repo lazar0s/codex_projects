@@ -1,0 +1,232 @@
+@import "tailwindcss";
+
+:root {
+  --studio-bg: #0b0e14;
+  --studio-sidebar: #0e131d;
+  --studio-surface: #121722;
+  --studio-surface-2: #181f2e;
+  --studio-text: #f1f5f9;
+  --studio-muted: #94a3b8;
+  --studio-subtle: #64748b;
+  --studio-border: rgba(255, 255, 255, 0.1);
+  --studio-accent: #f59e0b;
+  --studio-accent-fg: #090d16;
+  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-lyrics: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-chords: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --chord-scale: 0.8em;
+  --chord-weight: 700;
+  --lyrics-weight: 400;
+  --lyrics-line-height: 1.35;
+  --section-gap: 1.5rem;
+  --chorus-border-color: #fbbf24;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  background-color: var(--studio-bg);
+  color: var(--studio-text);
+  font-family: var(--font-ui);
+}
+
+/* Dynamic surface mapping so custom & light/dark themes apply across every panel */
+.bg-\[\#0b0e14\],
+.bg-\[\#0d111a\] {
+  background-color: var(--studio-bg) !important;
+}
+
+.bg-\[\#0e131d\],
+.bg-\[\#0e131d\]\/95,
+.bg-\[\#101520\],
+.bg-\[\#101521\],
+.bg-\[\#0f141e\] {
+  background-color: var(--studio-sidebar) !important;
+}
+
+.bg-\[\#121722\],
+.bg-\[\#111622\],
+.bg-\[\#121826\] {
+  background-color: var(--studio-surface) !important;
+}
+
+.bg-\[\#151c29\],
+.bg-\[\#151c2a\],
+.bg-\[\#161d2b\],
+.bg-\[\#161d2c\],
+.bg-\[\#171e2d\],
+.bg-\[\#181f2e\] {
+  background-color: var(--studio-surface-2) !important;
+}
+
+/* Ensure primary accent buttons always keep legible contrast text */
+.bg-amber-500 {
+  color: var(--studio-accent-fg) !important;
+}
+
+/* Light-theme adaptive text & border contrast when user chooses Paper/Sepia or a custom light bg */
+html[data-theme-mode="light"] .text-white,
+html[data-theme-mode="light"] .text-slate-100,
+html[data-theme-mode="light"] .text-slate-200 {
+  color: var(--studio-text) !important;
+}
+
+html[data-theme-mode="light"] .text-slate-300,
+html[data-theme-mode="light"] .text-slate-400 {
+  color: var(--studio-muted) !important;
+}
+
+html[data-theme-mode="light"] .text-slate-500,
+html[data-theme-mode="light"] .text-slate-600 {
+  color: var(--studio-subtle) !important;
+}
+
+html[data-theme-mode="light"] [class*="border-white/"] {
+  border-color: var(--studio-border) !important;
+}
+
+html[data-theme-mode="light"] [class*="bg-white/"] {
+  background-color: rgba(15, 23, 42, 0.055) !important;
+}
+
+/* Custom sleek scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.25);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.42);
+}
+
+/* Stage & Preview chord-above-lyric cluster alignment */
+.chord-section-block {
+  margin-bottom: var(--section-gap);
+}
+
+.chord-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  line-height: var(--lyrics-line-height);
+  margin-bottom: 0.3em;
+}
+
+.chord-segment {
+  display: inline-flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  vertical-align: bottom;
+  white-space: pre;
+}
+
+.chord-symbol {
+  font-family: var(--font-chords);
+  font-weight: var(--chord-weight);
+  font-size: var(--chord-scale);
+  line-height: 1.15;
+  padding-right: 0.38em;
+  min-height: 1.15em;
+  user-select: none;
+}
+
+.chord-symbol--empty {
+  visibility: hidden;
+}
+
+.chord-lyric {
+  font-family: var(--font-lyrics);
+  font-weight: var(--lyrics-weight);
+  line-height: var(--lyrics-line-height);
+}
+
+/* Visual silent metronome pulse */
+@keyframes stage-pulse {
+  0% {
+    transform: scale(1);
+    opacity: 1;
+    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.75);
+  }
+  50% {
+    transform: scale(1.22);
+    opacity: 1;
+    box-shadow: 0 0 0 10px rgba(245, 158, 11, 0);
+  }
+  100% {
+    transform: scale(1);
+    opacity: 0.65;
+    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0);
+  }
+}
+
+.bpm-pulse-beat {
+  animation: stage-pulse 180ms ease-out;
+}
+
+/* Two-column stage layout */
+.stage-two-col {
+  column-count: 2;
+  column-gap: 2.5rem;
+}
+
+.stage-two-col > .chord-section-block {
+  break-inside: avoid;
+}
+
+/* Safe area padding for mobile / tablet notches */
+.pb-safe {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+/* Print stylesheet for clean paper setlists and chord sheets */
+@media print {
+  @page {
+    margin: 1.2cm;
+  }
+
+  html,
+  body,
+  #root {
+    background: #ffffff !important;
+    color: #111827 !important;
+    height: auto !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  .print-sheet {
+    background: #ffffff !important;
+    color: #111827 !important;
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+  }
+
+  .chord-symbol {
+    color: #b45309 !important;
+  }
+
+  .chord-section-block {
+    break-inside: avoid;
+  }
+}
+
+.print-only {
+  display: none;
+}
