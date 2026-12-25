@@ -1,5 +1,5 @@
-import { useDeleteItem } from '../../components/DeleteProvider';
-import { useRef, useState } from 'react';
+import { useDeleteItem } from "../../components/DeleteProvider";
+import { useEffect, useRef, useState } from "react";
 import {
   Cloud,
   Copy,
@@ -11,18 +11,24 @@ import {
   Upload,
   UserPlus,
   Users,
-} from 'lucide-react';
-import { generateId, saveBand, updateSettings } from '../../db/repository';
-import { formatShortDate, slugifyFilename } from '../../lib/chordpro/format';
+} from "lucide-react";
+import { generateId, saveBand, updateSettings } from "../../db/repository";
+import { formatShortDate, slugifyFilename } from "../../lib/chordpro/format";
 import {
   downloadJsonFile,
   exportFullBundle,
   exportDeviceBackup,
   validateAndParseBundle,
-} from '../../sync/bundleSync';
-import { syncEngine } from '../../sync/syncEngine';
-import type { BandShareBundle } from '../../sync/types';
-import type { AppSettings, Band, Setlist, Song, SyncOutboxEntry } from '../../types/models';
+} from "../../sync/bundleSync";
+import { syncEngine } from "../../sync/syncEngine";
+import type { BandShareBundle } from "../../sync/types";
+import type {
+  AppSettings,
+  Band,
+  Setlist,
+  Song,
+  SyncOutboxEntry,
+} from "../../types/models";
 
 interface BandSyncViewProps {
   bands: Band[];
@@ -31,7 +37,7 @@ interface BandSyncViewProps {
   outbox: SyncOutboxEntry[];
   settings: AppSettings;
   onRequestImportBundle: (bundle: BandShareBundle) => void;
-  notify: (text: string, tone?: 'success' | 'info' | 'error') => void;
+  notify: (text: string, tone?: "success" | "info" | "error") => void;
 }
 
 export function BandSyncView({
@@ -45,8 +51,8 @@ export function BandSyncView({
 }: BandSyncViewProps) {
   const deleteItem = useDeleteItem();
   const [includeSettings, setIncludeSettings] = useState(true);
-  const [newBandName, setNewBandName] = useState('');
-  const [newBandDesc, setNewBandDesc] = useState('');
+  const [newBandName, setNewBandName] = useState("");
+  const [newBandDesc, setNewBandDesc] = useState("");
   const [memberDrafts, setMemberDrafts] = useState<
     Record<
       string,
@@ -54,13 +60,23 @@ export function BandSyncView({
         name: string;
         instrument: string;
         email: string;
-        role?: Band['members'][number]['role'];
+        role?: Band["members"][number]["role"];
       }
     >
   >({});
   const [syncEndpoint, setSyncEndpoint] = useState(settings.syncEndpoint);
-  const [lyricsProxyUrl, setLyricsProxyUrl] = useState(settings.lyricsProxyUrl ?? '');
+  const [lyricsProxyUrl, setLyricsProxyUrl] = useState(
+    settings.lyricsProxyUrl ?? "",
+  );
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setSyncEndpoint(settings.syncEndpoint);
+  }, [settings.syncEndpoint]);
+
+  useEffect(() => {
+    setLyricsProxyUrl(settings.lyricsProxyUrl ?? "");
+  }, [settings.lyricsProxyUrl]);
 
   const handleCreateBand = async () => {
     if (!newBandName.trim()) return;
@@ -69,7 +85,7 @@ export function BandSyncView({
         .trim()
         .slice(0, 6)
         .toUpperCase()
-        .replace(/[^A-Z0-9]/g, '') || 'BAND'
+        .replace(/[^A-Z0-9]/g, "") || "BAND"
     }-${Math.floor(100 + Math.random() * 900)}`;
     await saveBand({
       bandId: null,
@@ -78,9 +94,9 @@ export function BandSyncView({
       inviteCode: code,
       members: [],
     });
-    setNewBandName('');
-    setNewBandDesc('');
-    notify('Created band workspace.', 'success');
+    setNewBandName("");
+    setNewBandDesc("");
+    notify("Created band workspace.", "success");
   };
 
   const handleAddMember = async (band: Band) => {
@@ -91,19 +107,19 @@ export function BandSyncView({
       members: [
         ...band.members,
         {
-          id: generateId('mem'),
+          id: generateId("mem"),
           name: draft.name.trim(),
           email: draft.email.trim(),
-          instrument: draft.instrument.trim() || 'Musician',
-          role: draft.role ?? 'member',
+          instrument: draft.instrument.trim() || "Musician",
+          role: draft.role ?? "member",
         },
       ],
     });
     setMemberDrafts((prev) => ({
       ...prev,
-      [band.id]: { name: '', instrument: '', email: '' },
+      [band.id]: { name: "", instrument: "", email: "" },
     }));
-    notify(`Added ${draft.name.trim()} to ${band.name}.`, 'success');
+    notify(`Added ${draft.name.trim()} to ${band.name}.`, "success");
   };
 
   const handleRemoveMember = async (band: Band, memberId: string) => {
@@ -119,19 +135,19 @@ export function BandSyncView({
       `setlist-studio-backup-${new Date().toISOString().slice(0, 10)}.setlist.json`,
       bundle,
     );
-    notify('Downloaded personal backup (.setlist.json).', 'success');
+    notify("Downloaded personal backup (.setlist.json).", "success");
   };
 
   const handleExportBand = async (band: Band) => {
     if (
       !window.confirm(
-        'Export songs, setlists and the band roster including emails and invite code? Device settings stay private.',
+        "Export songs, setlists and the band roster including emails and invite code? Device settings stay private.",
       )
     )
       return;
     const bundle = await exportFullBundle(band.id);
     downloadJsonFile(`${slugifyFilename(band.name)}-band.setlist.json`, bundle);
-    notify(`Exported "${band.name}" band bundle.`, 'success');
+    notify(`Exported "${band.name}" band bundle.`, "success");
   };
 
   const handleImportFile = async (file: File | undefined) => {
@@ -141,23 +157,28 @@ export function BandSyncView({
       const bundle = validateAndParseBundle(text);
       onRequestImportBundle(bundle);
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Invalid bundle file.', 'error');
+      notify(
+        err instanceof Error ? err.message : "Invalid bundle file.",
+        "error",
+      );
     }
   };
 
   const handleCheckSync = async () => {
     const result = await syncEngine.runSync();
-    notify(result.message, result.status === 'error' ? 'error' : 'info');
+    notify(result.message, result.status === "error" ? "error" : "info");
   };
 
   return (
     <div className="mx-auto max-w-5xl p-4 md:p-8 space-y-6">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight text-white">Band &amp; Sync Hub</h1>
+        <h1 className="text-2xl font-bold tracking-tight text-white">
+          Band &amp; Sync Hub
+        </h1>
         {settings.showHelperText && (
           <p className="text-sm text-slate-400 mt-0.5">
-            Local-first IndexedDB storage today, architected with an outbox queue for instant
-            cloud sync later.
+            Local-first IndexedDB storage today, architected with an outbox
+            queue for instant cloud sync later.
           </p>
         )}
       </div>
@@ -171,8 +192,12 @@ export function BandSyncView({
                 <HardDrive className="h-5 w-5 text-emerald-400" />
               </div>
               <div>
-                <h2 className="text-sm font-bold text-white">Local-First Database</h2>
-                <p className="text-xs text-slate-400">Stored offline in IndexedDB (Dexie)</p>
+                <h2 className="text-sm font-bold text-white">
+                  Local-First Database
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Stored offline in IndexedDB (Dexie)
+                </p>
               </div>
             </div>
             <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
@@ -186,11 +211,15 @@ export function BandSyncView({
               <div className="text-[11px] text-slate-400">Songs</div>
             </div>
             <div className="rounded-xl bg-[#181f2e] p-3 text-center">
-              <div className="text-lg font-bold text-white">{setlists.length}</div>
+              <div className="text-lg font-bold text-white">
+                {setlists.length}
+              </div>
               <div className="text-[11px] text-slate-400">Setlists</div>
             </div>
             <div className="rounded-xl bg-[#181f2e] p-3 text-center">
-              <div className="text-lg font-bold text-amber-300">{outbox.length}</div>
+              <div className="text-lg font-bold text-amber-300">
+                {outbox.length}
+              </div>
               <div className="text-[11px] text-slate-400">Sync Queue</div>
             </div>
           </div>
@@ -202,11 +231,13 @@ export function BandSyncView({
                 type="checkbox"
                 checked={includeSettings}
                 onChange={(e) => setIncludeSettings(e.target.checked)}
-              />{' '}
+              />{" "}
               Include display and pedal preferences
             </label>
             <button
-              onClick={() => void handleExportFull().catch((e) => notify(e.message, 'error'))}
+              onClick={() =>
+                void handleExportFull().catch((e) => notify(e.message, "error"))
+              }
               className="flex items-center gap-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 px-3.5 py-2 text-xs font-bold text-slate-950 cursor-pointer"
             >
               <Download className="h-3.5 w-3.5" />
@@ -219,7 +250,7 @@ export function BandSyncView({
               className="hidden"
               onChange={(e) => {
                 void handleImportFile(e.target.files?.[0]);
-                e.target.value = '';
+                e.target.value = "";
               }}
             />
             <button
@@ -240,8 +271,12 @@ export function BandSyncView({
                 <Cloud className="h-5 w-5 text-sky-400" />
               </div>
               <div>
-                <h2 className="text-sm font-bold text-white">Cloud Sync Adapter</h2>
-                <p className="text-xs text-slate-400">{syncEngine.getAdapterName()}</p>
+                <h2 className="text-sm font-bold text-white">
+                  Cloud Sync Adapter
+                </h2>
+                <p className="text-xs text-slate-400">
+                  {syncEngine.getAdapterName()}
+                </p>
               </div>
             </div>
             <span className="rounded-full bg-slate-700/60 px-2.5 py-0.5 text-[11px] font-medium text-slate-300">
@@ -251,9 +286,9 @@ export function BandSyncView({
 
           {settings.showHelperText && (
             <p className="text-xs text-slate-400 leading-relaxed mb-3">
-              Songs, setlists and band edits are queued on this device. No cloud service is
-              connected. Use a personal backup for recovery or export a pack to share with the
-              band.
+              Songs, setlists and band edits are queued on this device. No cloud
+              service is connected. Use a personal backup for recovery or export
+              a pack to share with the band.
             </p>
           )}
 
@@ -261,7 +296,9 @@ export function BandSyncView({
             <input
               value={syncEndpoint}
               onChange={(e) => setSyncEndpoint(e.target.value)}
-              onBlur={() => void updateSettings({ syncEndpoint: syncEndpoint.trim() })}
+              onBlur={() =>
+                void updateSettings({ syncEndpoint: syncEndpoint.trim() })
+              }
               placeholder="Future API endpoint URL (optional)"
               className="flex-1 rounded-xl border border-white/10 bg-[#181f2e] px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-amber-400/60 focus:outline-none"
             />
@@ -275,10 +312,10 @@ export function BandSyncView({
           </div>
 
           <div className="text-[11px] text-slate-500 mb-4">
-            Last cloud sync:{' '}
+            Last cloud sync:{" "}
             {settings.lastSyncedAt
               ? formatShortDate(settings.lastSyncedAt)
-              : 'Never (local-only mode)'}
+              : "Never (local-only mode)"}
           </div>
 
           <div className="pt-3 border-t border-white/8">
@@ -288,7 +325,9 @@ export function BandSyncView({
             <input
               value={lyricsProxyUrl}
               onChange={(e) => setLyricsProxyUrl(e.target.value)}
-              onBlur={() => void updateSettings({ lyricsProxyUrl: lyricsProxyUrl.trim() })}
+              onBlur={() =>
+                void updateSettings({ lyricsProxyUrl: lyricsProxyUrl.trim() })
+              }
               placeholder="Auto (/api/lyrics or http://localhost:3001/api/lyrics)"
               className="w-full rounded-xl border border-white/10 bg-[#181f2e] px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-amber-400/60 focus:outline-none"
             />
@@ -300,7 +339,9 @@ export function BandSyncView({
       <div className="rounded-2xl border border-white/10 bg-[#121722] p-5">
         <div className="flex items-center gap-2.5 mb-4">
           <Users className="h-5 w-5 text-amber-400" />
-          <h2 className="text-base font-bold text-white">Bands &amp; Bandmates</h2>
+          <h2 className="text-base font-bold text-white">
+            Bands &amp; Bandmates
+          </h2>
         </div>
 
         {/* Create Band */}
@@ -319,7 +360,9 @@ export function BandSyncView({
           />
           <button
             onClick={() =>
-              void handleCreateBand().catch(() => notify('Could not save this band.', 'error'))
+              void handleCreateBand().catch(() =>
+                notify("Could not save this band.", "error"),
+              )
             }
             disabled={!newBandName.trim()}
             className="flex items-center justify-center gap-2 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-40 px-4 py-2 text-sm font-semibold text-slate-950 cursor-pointer"
@@ -331,9 +374,17 @@ export function BandSyncView({
 
         <div className="space-y-4">
           {bands.map((band) => {
-            const draft = memberDrafts[band.id] ?? { name: '', instrument: '', email: '' };
-            const bandSongCount = songs.filter((s) => s.bandId === band.id).length;
-            const bandSetlistCount = setlists.filter((sl) => sl.bandId === band.id).length;
+            const draft = memberDrafts[band.id] ?? {
+              name: "",
+              instrument: "",
+              email: "",
+            };
+            const bandSongCount = songs.filter(
+              (s) => s.bandId === band.id,
+            ).length;
+            const bandSetlistCount = setlists.filter(
+              (sl) => sl.bandId === band.id,
+            ).length;
 
             return (
               <div
@@ -342,9 +393,13 @@ export function BandSyncView({
               >
                 <div className="flex flex-wrap items-start justify-between gap-3 mb-3">
                   <div>
-                    <h3 className="text-base font-bold text-white">{band.name}</h3>
+                    <h3 className="text-base font-bold text-white">
+                      {band.name}
+                    </h3>
                     {band.description && (
-                      <p className="text-xs text-slate-400 mt-0.5">{band.description}</p>
+                      <p className="text-xs text-slate-400 mt-0.5">
+                        {band.description}
+                      </p>
                     )}
                     <div className="flex flex-wrap items-center gap-3 mt-2 text-xs text-slate-400">
                       <span>{bandSongCount} songs</span>
@@ -352,10 +407,15 @@ export function BandSyncView({
                       <button
                         onClick={async () => {
                           try {
-                            await navigator.clipboard.writeText(band.inviteCode);
-                            notify(`Copied invite code ${band.inviteCode}`, 'success');
+                            await navigator.clipboard.writeText(
+                              band.inviteCode,
+                            );
+                            notify(
+                              `Copied invite code ${band.inviteCode}`,
+                              "success",
+                            );
                           } catch {
-                            window.prompt('Invite code:', band.inviteCode);
+                            window.prompt("Invite code:", band.inviteCode);
                           }
                         }}
                         className="inline-flex items-center gap-1 rounded bg-white/8 px-2 py-0.5 font-mono text-[11px] text-amber-300 hover:bg-white/15 cursor-pointer"
@@ -370,7 +430,7 @@ export function BandSyncView({
                     <button
                       onClick={() =>
                         void handleExportBand(band).catch(() =>
-                          notify('Could not export this band.', 'error'),
+                          notify("Could not export this band.", "error"),
                         )
                       }
                       className="flex items-center gap-1.5 rounded-lg border border-white/12 bg-[#121722] hover:bg-white/8 px-3 py-1.5 text-xs font-medium text-slate-200 cursor-pointer"
@@ -380,7 +440,7 @@ export function BandSyncView({
                     </button>
                     <button
                       onClick={async () => {
-                        await deleteItem('band', band, band.name);
+                        await deleteItem("band", band, band.name);
                       }}
                       className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/15 hover:text-rose-400 cursor-pointer"
                     >
@@ -397,8 +457,12 @@ export function BandSyncView({
                       className="flex items-center justify-between rounded-lg bg-[#111622] px-3 py-2 text-xs"
                     >
                       <div className="min-w-0">
-                        <span className="font-semibold text-white">{m.name}</span>
-                        <span className="text-slate-400 ml-2">{m.instrument}</span>
+                        <span className="font-semibold text-white">
+                          {m.name}
+                        </span>
+                        <span className="text-slate-400 ml-2">
+                          {m.instrument}
+                        </span>
                         {m.email && (
                           <span className="text-slate-500 ml-2 hidden sm:inline">
                             {m.email}
@@ -407,18 +471,23 @@ export function BandSyncView({
                       </div>
                       <div className="flex items-center gap-2">
                         <select
-                          aria-label={'Local role for ' + m.name}
-                          className="rounded bg-[#181f2e] p-1"
+                          aria-label={"Local role for " + m.name}
+                          className="rounded border border-white/10 bg-[#181f2e] px-2 py-1 text-xs text-slate-200 focus:outline-none"
                           value={m.role}
                           onChange={(e) =>
                             void saveBand({
                               ...band,
                               members: band.members.map((member) =>
                                 member.id === m.id
-                                  ? { ...member, role: e.target.value as typeof m.role }
+                                  ? {
+                                      ...member,
+                                      role: e.target.value as typeof m.role,
+                                    }
                                   : member,
                               ),
-                            }).catch(() => notify('Could not save this role.', 'error'))
+                            }).catch(() =>
+                              notify("Could not save this role.", "error"),
+                            )
                           }
                         >
                           <option value="leader">Leader</option>
@@ -428,7 +497,7 @@ export function BandSyncView({
                         <button
                           onClick={() =>
                             void handleRemoveMember(band, m.id).catch(() =>
-                              notify('Could not remove this member.', 'error'),
+                              notify("Could not remove this member.", "error"),
                             )
                           }
                           className="text-slate-500 hover:text-rose-400 cursor-pointer"
@@ -479,12 +548,15 @@ export function BandSyncView({
                   />
                   <select
                     aria-label="New member role"
-                    className="rounded-xl bg-[#181f2e] p-2 text-xs"
-                    value={draft.role ?? 'member'}
+                    className="rounded-lg border border-white/10 bg-[#181f2e] px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none"
+                    value={draft.role ?? "member"}
                     onChange={(e) =>
                       setMemberDrafts((prev) => ({
                         ...prev,
-                        [band.id]: { ...draft, role: e.target.value as typeof draft.role },
+                        [band.id]: {
+                          ...draft,
+                          role: e.target.value as typeof draft.role,
+                        },
                       }))
                     }
                   >
@@ -495,7 +567,7 @@ export function BandSyncView({
                   <button
                     onClick={() =>
                       void handleAddMember(band).catch(() =>
-                        notify('Could not add this member.', 'error'),
+                        notify("Could not add this member.", "error"),
                       )
                     }
                     disabled={!draft.name.trim()}
@@ -510,7 +582,8 @@ export function BandSyncView({
           })}
           {bands.length === 0 && (
             <p className="text-sm text-slate-400 text-center py-6">
-              No bands yet. Create one above to organize shared setlists and bandmates.
+              No bands yet. Create one above to organize shared setlists and
+              bandmates.
             </p>
           )}
         </div>

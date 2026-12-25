@@ -1,10 +1,16 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import {
   findNextDropTarget,
   findPrevDropTarget,
   normalizeDropTargets,
   type DropPointTarget,
-} from '../lib/dropPoints';
+} from "../lib/dropPoints";
 
 interface UseAutoScrollOptions {
   containerRef: RefObject<HTMLElement | null>;
@@ -27,6 +33,7 @@ export interface StepScrollOutcome {
 
 const EDGE_TOLERANCE_PX = 20;
 const DROP_TOP_OFFSET_PX = 22;
+const SMOOTH_SCROLL_SETTLE_MS = 650;
 
 export function scrollRate(distance: number, durationSec: number) {
   return distance / ((durationSec > 0 ? durationSec : 180) * 0.85);
@@ -44,6 +51,9 @@ export function useAutoScroll({
   const [reachedEnd, setReachedEnd] = useState(false);
 
   const floatPosRef = useRef(0);
+  const pendingTargetRef = useRef<{ top: number; untilMs: number } | null>(
+    null,
+  );
   const rafRef = useRef<number | null>(null);
   const lastTsRef = useRef<number | null>(null);
   const speedRef = useRef(speedMultiplier);
@@ -56,16 +66,51 @@ export function useAutoScroll({
     setSpeedMultiplier(initialSpeed || 1.0);
   }, [initialSpeed, resetKey]);
 
-  const syncScrollMetrics = useCallback(() => {
-    const el = containerRef.current;
-    if (!el) return;
-    const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
-    setProgress(maxScroll > 0 ? Math.min(1, el.scrollTop / maxScroll) : 0);
-    // Show bottom banner ONLY when the song has scrollable overflow AND user reached the end
-    setReachedEnd(
-      maxScroll > EDGE_TOLERANCE_PX && el.scrollTop >= maxScroll - EDGE_TOLERANCE_PX,
-    );
-  }, [containerRef]);
+  const getEffectiveScrollTop = useCallback((el: HTMLElement): number => {
+    const pending = pendingTargetRef.current;
+    if (pending) {
+      if (Date.now() <= pending.untilMs) {
+        return pending.top;
+      }
+      pendingTargetRef.current = null;
+    }
+    return el.scrollTop;
+  }, []);
+
+  const syncScrollMetrics = useCallback(
+    (overrideTop?: number) => {
+      const el = containerRef.current;
+      if (!el) return;
+      const top = overrideTop ?? el.scrollTop;
+      const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+      setProgress(maxScroll > 0 ? Math.min(1, top / maxScroll) : 0);
+      // Show bottom banner ONLY when the song has scrollable overflow AND user reached the end
+      setReachedEnd(
+        maxScroll > EDGE_TOLERANCE_PX && top >= maxScroll - EDGE_TOLERANCE_PX,
+      );
+    },
+    [containerRef],
+  );
+
+  const scrollToTarget = useCallback(
+    (el: HTMLElement, rawTarget: number) => {
+      const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+      const target = Math.max(0, Math.min(maxScroll, rawTarget));
+      floatPosRef.current = target;
+      if (typeof el.scrollTo === "function") {
+        pendingTargetRef.current = {
+          top: target,
+          untilMs: Date.now() + SMOOTH_SCROLL_SETTLE_MS,
+        };
+        el.scrollTo({ top: target, behavior: "smooth" });
+      } else {
+        pendingTargetRef.current = null;
+        el.scrollTop = target;
+        syncScrollMetrics(target);
+      }
+    },
+    [syncScrollMetrics],
+  );
 
   const stop = useCallback(() => {
     setIsPlaying(false);
@@ -79,16 +124,16 @@ export function useAutoScroll({
   const scrollToTop = useCallback(() => {
     const el = containerRef.current;
     if (el) {
-      el.scrollTo({ top: 0, behavior: 'smooth' });
-      floatPosRef.current = 0;
+      scrollToTarget(el, 0);
       setProgress(0);
       setReachedEnd(false);
     }
-  }, [containerRef]);
+  }, [containerRef, scrollToTarget]);
 
   // Reset scroll & pause when switching songs
   useEffect(() => {
     stop();
+    pendingTargetRef.current = null;
     const el = containerRef.current;
     if (el) {
       el.scrollTop = 0;
@@ -103,13 +148,13 @@ export function useAutoScroll({
       if (!prev) {
         const el = containerRef.current;
         if (el) {
-          floatPosRef.current = el.scrollTop;
+          floatPosRef.current = getEffectiveScrollTop(el);
         }
         lastTsRef.current = null;
       }
       return !prev;
     });
-  }, [containerRef]);
+  }, [containerRef, getEffectiveScrollTop]);
 
   const adjustSpeed = useCallback((delta: number) => {
     setSpeedMultiplier((prev) => {
@@ -127,12 +172,13 @@ export function useAutoScroll({
     if (maxScroll <= EDGE_TOLERANCE_PX) {
       return { atTop: true, atBottom: true, canScroll: false };
     }
+    const currentTop = getEffectiveScrollTop(el);
     return {
-      atTop: el.scrollTop <= EDGE_TOLERANCE_PX,
-      atBottom: el.scrollTop >= maxScroll - EDGE_TOLERANCE_PX,
+      atTop: currentTop <= EDGE_TOLERANCE_PX,
+      atBottom: currentTop >= maxScroll - EDGE_TOLERANCE_PX,
       canScroll: true,
     };
-  }, [containerRef]);
+  }, [containerRef, getEffectiveScrollTop]);
 
   const getDropPointTargets = useCallback((): DropPointTarget[] => {
     const el = containerRef.current;
@@ -145,10 +191,11 @@ export function useAutoScroll({
     const raw: Array<{ top: number; label: string }> = [];
     nodes.forEach((node) => {
       const rect = node.getBoundingClientRect();
-      const targetTop = rect.top - containerRect.top + el.scrollTop - DROP_TOP_OFFSET_PX;
+      const targetTop =
+        rect.top - containerRect.top + el.scrollTop - DROP_TOP_OFFSET_PX;
       raw.push({
         top: targetTop,
-        label: node.dataset.dropLabel || '',
+        label: node.dataset.dropLabel || "",
       });
     });
 
@@ -161,15 +208,25 @@ export function useAutoScroll({
     if (!el) return;
 
     const handleScroll = () => {
+      const pending = pendingTargetRef.current;
+      if (pending) {
+        if (
+          Math.abs(el.scrollTop - pending.top) <= 4 ||
+          Date.now() > pending.untilMs
+        ) {
+          pendingTargetRef.current = null;
+        }
+      }
       syncScrollMetrics();
-      if (!isPlaying) {
+      if (!isPlaying && !pendingTargetRef.current) {
         floatPosRef.current = el.scrollTop;
       }
     };
 
     const handleManualInterrupt = () => {
+      pendingTargetRef.current = null;
+      floatPosRef.current = el.scrollTop;
       if (isPlaying) {
-        floatPosRef.current = el.scrollTop;
         stop();
       }
     };
@@ -178,28 +235,34 @@ export function useAutoScroll({
     const onResize = () => {
       const next = el.scrollHeight - el.clientHeight;
       if (distance > 0 && next > 0 && distance !== next) {
-        floatPosRef.current = Math.min(next, (floatPosRef.current * next) / distance);
+        pendingTargetRef.current = null;
+        floatPosRef.current = Math.min(
+          next,
+          (floatPosRef.current * next) / distance,
+        );
         el.scrollTop = floatPosRef.current;
       }
       distance = next;
       syncScrollMetrics();
     };
     const observer =
-      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(onResize) : null;
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(onResize)
+        : null;
     observer?.observe(el);
     if (el.firstElementChild) observer?.observe(el.firstElementChild);
     syncScrollMetrics();
-    el.addEventListener('scroll', handleScroll, { passive: true });
-    el.addEventListener('wheel', handleManualInterrupt, { passive: true });
-    el.addEventListener('touchstart', handleManualInterrupt, { passive: true });
-    window.addEventListener('resize', onResize);
+    el.addEventListener("scroll", handleScroll, { passive: true });
+    el.addEventListener("wheel", handleManualInterrupt, { passive: true });
+    el.addEventListener("touchstart", handleManualInterrupt, { passive: true });
+    window.addEventListener("resize", onResize);
 
     return () => {
       observer?.disconnect();
-      el.removeEventListener('scroll', handleScroll);
-      el.removeEventListener('wheel', handleManualInterrupt);
-      el.removeEventListener('touchstart', handleManualInterrupt);
-      window.removeEventListener('resize', onResize);
+      el.removeEventListener("scroll", handleScroll);
+      el.removeEventListener("wheel", handleManualInterrupt);
+      el.removeEventListener("touchstart", handleManualInterrupt);
+      window.removeEventListener("resize", onResize);
     };
   }, [containerRef, isPlaying, stop, syncScrollMetrics, resetKey]);
 
@@ -216,6 +279,23 @@ export function useAutoScroll({
     const step = (ts: number) => {
       const el = containerRef.current;
       if (!el) return;
+
+      const pending = pendingTargetRef.current;
+      if (pending) {
+        if (
+          Date.now() <= pending.untilMs &&
+          Math.abs(el.scrollTop - pending.top) > 4
+        ) {
+          // Allow an in-flight smooth pedal jump to glide without rAF overwriting scrollTop
+          lastTsRef.current = ts;
+          floatPosRef.current = pending.top;
+          rafRef.current = requestAnimationFrame(step);
+          return;
+        }
+        pendingTargetRef.current = null;
+        floatPosRef.current = el.scrollTop;
+        lastTsRef.current = ts;
+      }
 
       if (lastTsRef.current === null) {
         lastTsRef.current = ts;
@@ -245,7 +325,8 @@ export function useAutoScroll({
       el.scrollTop = floatPosRef.current;
       setProgress(Math.min(1, floatPosRef.current / maxScroll));
       setReachedEnd(
-        maxScroll > EDGE_TOLERANCE_PX && floatPosRef.current >= maxScroll - EDGE_TOLERANCE_PX,
+        maxScroll > EDGE_TOLERANCE_PX &&
+          floatPosRef.current >= maxScroll - EDGE_TOLERANCE_PX,
       );
       rafRef.current = requestAnimationFrame(step);
     };
@@ -263,13 +344,11 @@ export function useAutoScroll({
     (fraction: number) => {
       const el = containerRef.current;
       if (!el) return;
-      const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+      const baseTop = getEffectiveScrollTop(el);
       const delta = el.clientHeight * fraction;
-      const target = Math.max(0, Math.min(maxScroll, el.scrollTop + delta));
-      el.scrollTo({ top: target, behavior: 'smooth' });
-      floatPosRef.current = target;
+      scrollToTarget(el, baseTop + delta);
     },
-    [containerRef],
+    [containerRef, getEffectiveScrollTop, scrollToTarget],
   );
 
   /**
@@ -282,16 +361,19 @@ export function useAutoScroll({
       if (!el) return { moved: false, usedDropPoint: false };
 
       const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
-      if (maxScroll <= EDGE_TOLERANCE_PX || el.scrollTop >= maxScroll - EDGE_TOLERANCE_PX) {
+      const baseTop = getEffectiveScrollTop(el);
+      if (
+        maxScroll <= EDGE_TOLERANCE_PX ||
+        baseTop >= maxScroll - EDGE_TOLERANCE_PX
+      ) {
         return { moved: false, usedDropPoint: false };
       }
 
       const dropTargets = getDropPointTargets();
       if (dropTargets.length > 0) {
-        const decision = findNextDropTarget(dropTargets, el.scrollTop, maxScroll);
+        const decision = findNextDropTarget(dropTargets, baseTop, maxScroll);
         if (!decision) return { moved: false, usedDropPoint: true };
-        el.scrollTo({ top: decision.targetTop, behavior: 'smooth' });
-        floatPosRef.current = decision.targetTop;
+        scrollToTarget(el, decision.targetTop);
         return {
           moved: true,
           label: decision.label,
@@ -302,7 +384,13 @@ export function useAutoScroll({
       scrollByFraction(Math.abs(fallbackFraction));
       return { moved: true, usedDropPoint: false };
     },
-    [containerRef, getDropPointTargets, scrollByFraction],
+    [
+      containerRef,
+      getDropPointTargets,
+      getEffectiveScrollTop,
+      scrollByFraction,
+      scrollToTarget,
+    ],
   );
 
   /**
@@ -314,16 +402,16 @@ export function useAutoScroll({
       const el = containerRef.current;
       if (!el) return { moved: false, usedDropPoint: false };
 
-      if (el.scrollTop <= EDGE_TOLERANCE_PX) {
+      const baseTop = getEffectiveScrollTop(el);
+      if (baseTop <= EDGE_TOLERANCE_PX) {
         return { moved: false, usedDropPoint: false };
       }
 
       const dropTargets = getDropPointTargets();
       if (dropTargets.length > 0) {
-        const decision = findPrevDropTarget(dropTargets, el.scrollTop);
+        const decision = findPrevDropTarget(dropTargets, baseTop);
         if (!decision) return { moved: false, usedDropPoint: true };
-        el.scrollTo({ top: decision.targetTop, behavior: 'smooth' });
-        floatPosRef.current = decision.targetTop;
+        scrollToTarget(el, decision.targetTop);
         return {
           moved: true,
           label: decision.label,
@@ -334,7 +422,13 @@ export function useAutoScroll({
       scrollByFraction(-Math.abs(fallbackFraction));
       return { moved: true, usedDropPoint: false };
     },
-    [containerRef, getDropPointTargets, scrollByFraction],
+    [
+      containerRef,
+      getDropPointTargets,
+      getEffectiveScrollTop,
+      scrollByFraction,
+      scrollToTarget,
+    ],
   );
 
   return {

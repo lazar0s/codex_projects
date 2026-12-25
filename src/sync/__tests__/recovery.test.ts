@@ -5,7 +5,9 @@ import { createSeedData } from "../../db/seed";
 import {
   saveGigOverride,
   saveBatch,
+  saveBand,
   saveSong,
+  softDeleteBand,
   softDeleteSong,
   restoreDeleted,
   updateSettings,
@@ -223,4 +225,26 @@ it("omits unsupported local preferences without losing valid backup settings", a
   const backup = await exportDeviceBackup(true);
   expect(backup.preferences).not.toHaveProperty("chordColor");
   expect(backup.preferences?.fontSize).toBe(34);
+});
+
+it("resets activeBandFilter to all when the active band is deleted (Bug 8)", async () => {
+  const otherBand = await saveBand({
+    bandId: null,
+    name: "Second Quartet",
+    description: "",
+    inviteCode: "SECOND-101",
+    members: [],
+  });
+  const seedBandId = createSeedData().band.id;
+
+  // Deleting a non-active band preserves activeBandFilter
+  await updateSettings({ activeBandFilter: seedBandId });
+  await softDeleteBand(otherBand.id);
+  expect((await db.settings.get("singleton"))?.activeBandFilter).toBe(
+    seedBandId,
+  );
+
+  // Deleting the currently active band resets activeBandFilter to 'all'
+  await softDeleteBand(seedBandId);
+  expect((await db.settings.get("singleton"))?.activeBandFilter).toBe("all");
 });

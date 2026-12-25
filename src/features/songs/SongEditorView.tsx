@@ -1,5 +1,5 @@
-import { useDeleteItem } from '../../components/DeleteProvider';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useDeleteItem } from "../../components/DeleteProvider";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDownToLine,
   ArrowLeft,
@@ -15,32 +15,36 @@ import {
   Sparkles,
   Trash2,
   Wand2,
-} from 'lucide-react';
-import { ChordSheet } from '../../components/ChordSheet';
+} from "lucide-react";
+import { ChordSheet } from "../../components/ChordSheet";
 import {
   LyricsFetcherModal,
   type LyricsApplyPayload,
-} from '../../components/LyricsFetcherModal';
-import { saveSong, updateSettings } from '../../db/repository';
+} from "../../components/LyricsFetcherModal";
+import { saveSong, updateSettings } from "../../db/repository";
 import {
   convertChordsOverLyricsToChordPro,
+  detectHeaderAliases,
   exportSongToChordPro,
   chartDuration,
   syncChart,
   headerConflicts,
   rewriteHeaders,
-} from '../../lib/chordpro/converter';
-import { parseDuration, slugifyFilename } from '../../lib/chordpro/format';
-import { ALL_KEYS, computeCapoState } from '../../lib/chordpro/musicTheory';
-import { parseChordPro, transposeChordProText } from '../../lib/chordpro/parser';
+} from "../../lib/chordpro/converter";
+import { parseDuration, slugifyFilename } from "../../lib/chordpro/format";
+import { ALL_KEYS, computeCapoState } from "../../lib/chordpro/musicTheory";
+import {
+  parseChordPro,
+  transposeChordProText,
+} from "../../lib/chordpro/parser";
 import type {
   AccidentalPreference,
   AppSettings,
   Band,
   DropMarkerStyle,
   Song,
-} from '../../types/models';
-import type { Route } from '../../hooks/useHashRoute';
+} from "../../types/models";
+import type { Route } from "../../hooks/useHashRoute";
 
 interface SongEditorViewProps {
   song: Song | undefined;
@@ -49,7 +53,8 @@ interface SongEditorViewProps {
   bands: Band[];
   settings: AppSettings;
   navigate: (route: Route, replace?: boolean) => void;
-  notify: (text: string, tone?: 'success' | 'info' | 'error') => void;
+  notify: (text: string, tone?: "success" | "info" | "error") => void;
+  onDirtyChange?: (isDirty: boolean) => void;
 }
 
 export function SongEditorView({
@@ -60,28 +65,38 @@ export function SongEditorView({
   settings,
   navigate,
   notify,
+  onDirtyChange,
 }: SongEditorViewProps) {
   const deleteItem = useDeleteItem();
   const defaultDraftBand =
-    settings.activeBandFilter !== 'all' && settings.activeBandFilter !== 'personal'
+    settings.activeBandFilter !== "all" &&
+    settings.activeBandFilter !== "personal"
       ? settings.activeBandFilter
-      : '';
+      : "";
 
-  const [title, setTitle] = useState(song?.title ?? '');
-  const [artist, setArtist] = useState(song?.artist ?? '');
-  const [key, setKey] = useState(song?.key ?? 'G');
+  const [title, setTitle] = useState(song?.title ?? "");
+  const [artist, setArtist] = useState(song?.artist ?? "");
+  const [key, setKey] = useState(song?.key ?? "G");
   const [capo, setCapo] = useState(song?.capo ?? 0);
-  const [tempo, setTempo] = useState(song?.tempo ? String(song.tempo) : '');
-  const [timeSignature, setTimeSignature] = useState(song?.timeSignature ?? '4/4');
-  const [durationText, setDurationText] = useState(chartDuration(song?.durationSec ?? 210));
-  const [bandId, setBandId] = useState<string>(song ? (song.bandId ?? '') : defaultDraftBand);
-  const [tagsText, setTagsText] = useState((song?.tags ?? []).join(', '));
-  const [notes, setNotes] = useState(song?.notes ?? '');
-  const [content, setContent] = useState(song?.content ?? '');
+  const [tempo, setTempo] = useState(song?.tempo ? String(song.tempo) : "");
+  const [timeSignature, setTimeSignature] = useState(
+    song?.timeSignature ?? "4/4",
+  );
+  const [durationText, setDurationText] = useState(
+    chartDuration(song?.durationSec ?? 210),
+  );
+  const [bandId, setBandId] = useState<string>(
+    song ? (song.bandId ?? "") : defaultDraftBand,
+  );
+  const [tagsText, setTagsText] = useState((song?.tags ?? []).join(", "));
+  const [notes, setNotes] = useState(song?.notes ?? "");
+  const [content, setContent] = useState(song?.content ?? "");
   const [defaultScrollSpeed, setDefaultScrollSpeed] = useState(
     song?.defaultScrollSpeed ?? 1.0,
   );
-  const [syncedLyrics, setSyncedLyrics] = useState<string | undefined>(song?.syncedLyrics);
+  const [syncedLyrics, setSyncedLyrics] = useState<string | undefined>(
+    song?.syncedLyrics,
+  );
   const [lyricsModalOpen, setLyricsModalOpen] = useState(false);
   const [metadataExpanded, setMetadataExpanded] = useState(
     !settings.collapseMetadataByDefault || isNewDraft,
@@ -91,56 +106,109 @@ export function SongEditorView({
   const [previewTranspose, setPreviewTranspose] = useState(0);
   const [previewCapo, setPreviewCapo] = useState(song?.capo ?? 0);
   const [nashvilleMode, setNashvilleMode] = useState(settings.nashvilleMode);
-  const [accidentalPreference, setAccidentalPreference] = useState<AccidentalPreference>(
-    settings.accidentalPreference,
-  );
-  const [mobileTab, setMobileTab] = useState<'edit' | 'preview'>('edit');
-  const [dirty, setDirty] = useState(isNewDraft);
+  const [accidentalPreference, setAccidentalPreference] =
+    useState<AccidentalPreference>(settings.accidentalPreference);
+  const [mobileTab, setMobileTab] = useState<"edit" | "preview">("edit");
+  const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
 
+  const dirtyRef = useRef(false);
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  onDirtyChangeRef.current = onDirtyChange;
+  const syncedSongSigRef = useRef<string>(
+    song ? `${song.id}:${song.version}:${song.updatedAt}` : "",
+  );
+  const syncedIdRef = useRef<string | undefined>(song?.id);
+
+  const updateDirty = (next: boolean) => {
+    dirtyRef.current = next;
+    setDirty(next);
+    onDirtyChangeRef.current?.(next);
+  };
+
+  useEffect(() => {
+    return () => {
+      dirtyRef.current = false;
+      onDirtyChangeRef.current?.(false);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!dirty) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [dirty]);
+
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const headerAliasesRef = useRef<ReturnType<typeof detectHeaderAliases>>(
+    detectHeaderAliases(song?.content ?? ""),
+  );
 
   useEffect(() => {
     if (isNewDraft) {
-      setTitle('');
-      setArtist('');
-      setKey('G');
+      syncedIdRef.current = undefined;
+      syncedSongSigRef.current = "";
+      headerAliasesRef.current = {};
+      setTitle("");
+      setArtist("");
+      setKey("G");
       setCapo(0);
       setPreviewCapo(0);
-      setTempo('');
-      setTimeSignature('4/4');
-      setDurationText('3:30');
+      setTempo("");
+      setTimeSignature("4/4");
+      setDurationText("3:30");
       setBandId(defaultDraftBand);
-      setTagsText('');
-      setNotes('');
-      setContent('');
+      setTagsText("");
+      setNotes("");
+      setContent("");
       setDefaultScrollSpeed(1.0);
       setSyncedLyrics(undefined);
       setPreviewTranspose(0);
-      setDirty(false);
+      updateDirty(false);
       return;
     }
     if (!song) return;
+    const nextSig = `${song.id}:${song.version}:${song.updatedAt}`;
+    const switchedSong = song.id !== syncedIdRef.current;
+    if (
+      !switchedSong &&
+      (dirtyRef.current || nextSig === syncedSongSigRef.current)
+    ) {
+      return;
+    }
+    syncedIdRef.current = song.id;
+    syncedSongSigRef.current = nextSig;
+    headerAliasesRef.current = detectHeaderAliases(song.content);
     setTitle(song.title);
     setArtist(song.artist);
     setKey(song.key);
     setCapo(song.capo);
     setPreviewCapo(song.capo);
-    setTempo(song.tempo ? String(song.tempo) : '');
+    setTempo(song.tempo ? String(song.tempo) : "");
     setTimeSignature(song.timeSignature);
     setDurationText(chartDuration(song.durationSec));
-    setBandId(song.bandId ?? '');
-    setTagsText(song.tags.join(', '));
+    setBandId(song.bandId ?? "");
+    setTagsText(song.tags.join(", "));
     setNotes(song.notes);
     setContent(song.content);
     setDefaultScrollSpeed(song.defaultScrollSpeed);
     setSyncedLyrics(song.syncedLyrics);
     setPreviewTranspose(0);
-    setDirty(false);
-  }, [song?.id, isNewDraft]);
+    updateDirty(false);
+  }, [song, isNewDraft]);
 
   const capoState = useMemo(
-    () => computeCapoState(key, previewTranspose, previewCapo, accidentalPreference),
+    () =>
+      computeCapoState(
+        key,
+        previewTranspose,
+        previewCapo,
+        accidentalPreference,
+      ),
     [key, previewTranspose, previewCapo, accidentalPreference],
   );
 
@@ -149,7 +217,7 @@ export function SongEditorView({
       <div className="p-8 max-w-2xl mx-auto text-center">
         <p className="text-slate-400 mb-4">Song not found.</p>
         <button
-          onClick={() => navigate({ view: 'songs' })}
+          onClick={() => navigate({ view: "songs" })}
           className="rounded-xl bg-amber-500 px-4 py-2 text-sm font-semibold text-slate-950 cursor-pointer"
         >
           Back to Song Library
@@ -158,43 +226,71 @@ export function SongEditorView({
     );
   }
 
-  const markDirty = () => setDirty(true);
+  const markDirty = () => updateDirty(true);
+
+  const requestNavigate = (next: Route, replace = false) => {
+    if (dirtyRef.current) {
+      const ok = window.confirm(
+        "You have unsaved song changes. Discard them and leave the editor?",
+      );
+      if (!ok) return;
+      updateDirty(false);
+    }
+    navigate(next, replace);
+  };
 
   const chartFields = {
-    title: title.trim() || 'Untitled Song',
+    title: title.trim() || "Untitled Song",
     artist: artist.trim(),
-    key: key.trim() || 'C',
+    key: key.trim() || "C",
     capo: Math.max(0, Math.min(11, capo)),
     tempo: parseInt(tempo, 10) > 0 ? parseInt(tempo, 10) : null,
-    timeSignature: timeSignature.trim() || '4/4',
-    durationSec: parseDuration(durationText) || 180,
+    timeSignature: timeSignature.trim() || "4/4",
+    durationSec: parseDuration(durationText) || (song?.durationSec ?? 210),
     content,
+  };
+  const syncFormHeader = (patch: Parameters<typeof rewriteHeaders>[1]) => {
+    setContent((prev) => {
+      const currentAliases = detectHeaderAliases(prev);
+      headerAliasesRef.current = {
+        ...headerAliasesRef.current,
+        ...currentAliases,
+      };
+      return rewriteHeaders(prev, patch, true, headerAliasesRef.current);
+    });
   };
   const confirmHeaders = () => {
     const conflicts = headerConflicts(chartFields);
     return (
       !conflicts.length ||
       window.confirm(
-        'Chart and form differ for ' +
-          conflicts.join(', ') +
-          '. Use the form values? Cancel to review the chart.',
+        "Chart and form differ for " +
+          conflicts.join(", ") +
+          ". Use the form values? Cancel to review the chart.",
       )
     );
   };
   const editSource = (next: string) => {
+    headerAliasesRef.current = {
+      ...headerAliasesRef.current,
+      ...detectHeaderAliases(next),
+    };
     const before = parseChordPro(content).metadata;
     const after = parseChordPro(next).metadata;
-    if (after.title !== before.title && after.title !== undefined) setTitle(after.title);
-    if (after.artist !== before.artist && after.artist !== undefined) setArtist(after.artist);
+    if (after.title !== before.title && after.title !== undefined)
+      setTitle(after.title);
+    if (after.artist !== before.artist) setArtist(after.artist ?? "");
     if (after.key !== before.key && after.key) setKey(after.key);
-    if (after.capo !== before.capo && after.capo !== undefined) {
-      setCapo(after.capo);
-      setPreviewCapo(after.capo);
+    if (after.capo !== before.capo) {
+      const nextCapo = after.capo ?? 0;
+      setCapo(nextCapo);
+      setPreviewCapo(nextCapo);
     }
-    if (after.tempo !== before.tempo && after.tempo !== undefined)
-      setTempo(String(after.tempo));
+    if (after.tempo !== before.tempo)
+      setTempo(after.tempo !== undefined ? String(after.tempo) : "");
     if (after.time !== before.time && after.time) setTimeSignature(after.time);
-    if (after.duration !== before.duration && after.duration) setDurationText(after.duration);
+    if (after.duration !== before.duration && after.duration)
+      setDurationText(after.duration);
     setContent(next);
   };
   const persistSongRecord = async (): Promise<Song | undefined> => {
@@ -205,7 +301,7 @@ export function SongEditorView({
         bandId: bandId || null,
         ...chartFields,
         tags: tagsText
-          .split(',')
+          .split(",")
           .map((t) => t.trim().toLowerCase())
           .filter(Boolean),
         notes,
@@ -216,7 +312,7 @@ export function SongEditorView({
       setContent(saved.content);
       return saved;
     } catch {
-      notify('Song save failed. Your draft is still open.', 'error');
+      notify("Song save failed. Your draft is still open.", "error");
       return;
     }
   };
@@ -226,18 +322,20 @@ export function SongEditorView({
     try {
       const saved = await persistSongRecord();
       if (!saved) return;
-      setDirty(false);
-      notify(`Saved "${saved.title}".`, 'success');
+      syncedIdRef.current = saved.id;
+      syncedSongSigRef.current = `${saved.id}:${saved.version}:${saved.updatedAt}`;
+      updateDirty(false);
+      notify(`Saved "${saved.title}".`, "success");
 
       const isNewSongFlow = isNewDraft || isNewlyCreated;
       const shouldGoToDirectory =
-        settings.returnToLibraryOnSave === 'always' ||
-        (isNewSongFlow && settings.returnToLibraryOnSave !== 'never');
+        settings.returnToLibraryOnSave === "always" ||
+        (isNewSongFlow && settings.returnToLibraryOnSave !== "never");
 
       if (shouldGoToDirectory) {
-        navigate({ view: 'songs' });
+        navigate({ view: "songs" });
       } else if (isNewDraft) {
-        navigate({ view: 'song-edit', songId: saved.id }, true);
+        navigate({ view: "song-edit", songId: saved.id }, true);
       }
     } finally {
       setSaving(false);
@@ -258,7 +356,10 @@ export function SongEditorView({
     markDirty();
     requestAnimationFrame(() => {
       el.focus();
-      const pos = cursorOffset !== undefined ? start + cursorOffset : start + snippet.length;
+      const pos =
+        cursorOffset !== undefined
+          ? start + cursorOffset
+          : start + snippet.length;
       el.setSelectionRange(pos, pos);
     });
   };
@@ -267,11 +368,14 @@ export function SongEditorView({
     const converted = convertChordsOverLyricsToChordPro(content);
     setContent(converted);
     markDirty();
-    notify('Converted chords-over-lyrics lines into inline ChordPro format.', 'success');
+    notify(
+      "Converted chords-over-lyrics lines into inline ChordPro format.",
+      "success",
+    );
   };
 
   const handleApplyFetchedLyrics = (payload: LyricsApplyPayload) => {
-    if (payload.applyMode === 'append') {
+    if (payload.applyMode === "append") {
       setContent((prev) => `${prev.trimEnd()}\n\n${payload.chordPro}`.trim());
     } else {
       setContent(payload.chordPro);
@@ -293,32 +397,49 @@ export function SongEditorView({
     }
 
     markDirty();
-    notify('Inserted formatted lyrics into ChordPro editor.', 'success');
+    notify("Inserted formatted lyrics into ChordPro editor.", "success");
   };
 
   const handleBakeTranspose = () => {
     if (previewTranspose === 0) return;
-    const nextContent = transposeChordProText(content, previewTranspose, accidentalPreference);
+    const newKey = capoState.soundingKey || key;
+    const transposed = transposeChordProText(
+      content,
+      previewTranspose,
+      accidentalPreference,
+      key,
+    );
+    const currentAliases = detectHeaderAliases(transposed);
+    headerAliasesRef.current = {
+      ...headerAliasesRef.current,
+      ...currentAliases,
+    };
+    const nextContent = rewriteHeaders(
+      transposed,
+      { key: newKey },
+      true,
+      headerAliasesRef.current,
+    );
     setContent(nextContent);
-    setKey(capoState.soundingKey || key);
+    setKey(newKey);
     setPreviewTranspose(0);
     markDirty();
-    notify(`Transposed song permanently to key ${capoState.soundingKey}.`, 'success');
+    notify(`Transposed song permanently to key ${newKey}.`, "success");
   };
 
   const handleExport = () => {
     if (!confirmHeaders()) return;
     const text = exportSongToChordPro(chartFields);
-    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+    const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
     const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
+    const a = document.createElement("a");
     a.href = url;
-    a.download = `${slugifyFilename(title || 'untitled-song')}.cho`;
+    a.download = `${slugifyFilename(title || "untitled-song")}.cho`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    notify('Exported .cho file.', 'success');
+    notify("Exported .cho file.", "success");
   };
 
   return (
@@ -327,7 +448,7 @@ export function SongEditorView({
       <div className="no-print flex flex-wrap items-center justify-between gap-3 px-4 md:px-6 py-3.5 border-b border-white/8 bg-[#0e131d]">
         <div className="flex items-center gap-3 min-w-0">
           <button
-            onClick={() => navigate({ view: 'songs' })}
+            onClick={() => requestNavigate({ view: "songs" })}
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-[#151c29] text-slate-300 hover:text-white cursor-pointer"
             title="Back to Songs"
           >
@@ -336,18 +457,18 @@ export function SongEditorView({
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <h1 className="text-base font-bold text-white truncate">
-                {title || (isNewDraft ? 'New Song' : 'Untitled Song')}
+                {title || (isNewDraft ? "New Song" : "Untitled Song")}
               </h1>
               {(dirty || isNewDraft) && (
                 <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
-                  {isNewDraft ? 'New' : 'Unsaved'}
+                  {isNewDraft ? "New" : "Unsaved"}
                 </span>
               )}
             </div>
             <p className="text-xs text-slate-400 truncate">
-              {settings.showArtistNames && (artist || 'No artist')}{' '}
-              {settings.showArtistNames ? '• ' : ''}Key {key}
-              {capo > 0 ? ` • Capo ${capo}` : ''}
+              {settings.showArtistNames && (artist || "No artist")}{" "}
+              {settings.showArtistNames ? "• " : ""}Key {key}
+              {capo > 0 ? ` • Capo ${capo}` : ""}
             </p>
           </div>
         </div>
@@ -356,7 +477,11 @@ export function SongEditorView({
           <button
             onClick={() => setMetadataExpanded((v) => !v)}
             className="flex items-center gap-1 rounded-xl border border-white/10 bg-[#151c29] hover:bg-[#1c2536] px-2.5 py-2 text-xs font-medium text-slate-300 cursor-pointer"
-            title={metadataExpanded ? 'Hide song details panel' : 'Show song details panel'}
+            title={
+              metadataExpanded
+                ? "Hide song details panel"
+                : "Show song details panel"
+            }
           >
             {metadataExpanded ? (
               <ChevronUp className="h-3.5 w-3.5" />
@@ -382,10 +507,13 @@ export function SongEditorView({
           </button>
           <button
             onClick={async () => {
-              const saved = dirty || isNewDraft ? await persistSongRecord() : song;
+              const saved =
+                dirty || isNewDraft ? await persistSongRecord() : song;
               if (saved) {
-                setDirty(false);
-                navigate({ view: 'stage-song', songId: saved.id });
+                syncedIdRef.current = saved.id;
+                syncedSongSigRef.current = `${saved.id}:${saved.version}:${saved.updatedAt}`;
+                updateDirty(false);
+                navigate({ view: "stage-song", songId: saved.id });
               }
             }}
             className="flex items-center gap-1.5 rounded-xl bg-amber-500/15 border border-amber-400/30 hover:bg-amber-500/25 px-3 py-2 text-xs font-semibold text-amber-300 cursor-pointer"
@@ -399,13 +527,14 @@ export function SongEditorView({
             className="flex items-center gap-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-60 px-4 py-2 text-xs font-semibold text-slate-950 cursor-pointer"
           >
             <Save className="h-3.5 w-3.5" />
-            {saving ? 'Saving...' : 'Save'}
+            {saving ? "Saving..." : "Save"}
           </button>
           {!isNewDraft && song && (
             <button
               onClick={async () => {
-                if (!(await deleteItem('song', song, song.title))) return;
-                navigate({ view: 'songs' });
+                if (!(await deleteItem("song", song, song.title))) return;
+                updateDirty(false);
+                navigate({ view: "songs" });
               }}
               className="rounded-xl border border-white/10 p-2 text-slate-400 hover:border-rose-500/40 hover:text-rose-400 cursor-pointer"
               title="Delete song"
@@ -428,8 +557,9 @@ export function SongEditorView({
                 autoFocus={isNewDraft}
                 value={title}
                 onChange={(e) => {
-                  setTitle(e.target.value);
-                  setContent((prev) => rewriteHeaders(prev, { title: e.target.value }));
+                  const nextTitle = e.target.value;
+                  setTitle(nextTitle);
+                  syncFormHeader({ title: nextTitle.trim() });
                   markDirty();
                 }}
                 placeholder="Song title"
@@ -443,8 +573,9 @@ export function SongEditorView({
               <input
                 value={artist}
                 onChange={(e) => {
-                  setArtist(e.target.value);
-                  setContent((prev) => rewriteHeaders(prev, { artist: e.target.value }));
+                  const nextArtist = e.target.value;
+                  setArtist(nextArtist);
+                  syncFormHeader({ artist: nextArtist.trim() });
                   markDirty();
                 }}
                 placeholder="Artist / Composer"
@@ -456,10 +587,15 @@ export function SongEditorView({
                 Key
               </label>
               <select
-                value={ALL_KEYS.includes(key as (typeof ALL_KEYS)[number]) ? key : 'C'}
+                value={
+                  ALL_KEYS.includes(key as (typeof ALL_KEYS)[number])
+                    ? key
+                    : "C"
+                }
                 onChange={(e) => {
-                  setKey(e.target.value);
-                  setContent((prev) => rewriteHeaders(prev, { key: e.target.value }));
+                  const nextKey = e.target.value;
+                  setKey(nextKey);
+                  syncFormHeader({ key: nextKey });
                   markDirty();
                 }}
                 className="w-full rounded-lg border border-white/10 bg-[#151c29] px-2 py-1.5 text-sm text-white focus:border-amber-400/60 focus:outline-none"
@@ -481,9 +617,12 @@ export function SongEditorView({
                 max={11}
                 value={capo}
                 onChange={(e) => {
-                  const v = Math.max(0, Math.min(11, parseInt(e.target.value, 10) || 0));
+                  const v = Math.max(
+                    0,
+                    Math.min(11, parseInt(e.target.value, 10) || 0),
+                  );
                   setCapo(v);
-                  setContent((prev) => rewriteHeaders(prev, { capo: String(v) }));
+                  syncFormHeader({ capo: v > 0 ? String(v) : "" });
                   setPreviewCapo(v);
                   markDirty();
                 }}
@@ -501,8 +640,10 @@ export function SongEditorView({
                   max={300}
                   value={tempo}
                   onChange={(e) => {
-                    setTempo(e.target.value);
-                    setContent((prev) => rewriteHeaders(prev, { tempo: e.target.value }));
+                    const raw = e.target.value;
+                    setTempo(raw);
+                    const parsed = parseInt(raw, 10);
+                    syncFormHeader({ tempo: parsed > 0 ? String(parsed) : "" });
                     markDirty();
                   }}
                   placeholder="120"
@@ -518,9 +659,26 @@ export function SongEditorView({
                 <input
                   value={durationText}
                   onChange={(e) => {
-                    setDurationText(e.target.value);
-                    setContent((prev) => rewriteHeaders(prev, { duration: e.target.value }));
+                    const raw = e.target.value;
+                    const trimmed = raw.trim();
+                    setDurationText(raw);
+                    if (trimmed === "") {
+                      syncFormHeader({ duration: "" });
+                    } else if (
+                      /^\d+:\d{2}(?::\d{2})?$/.test(trimmed) &&
+                      parseDuration(trimmed) > 0
+                    ) {
+                      syncFormHeader({ duration: trimmed });
+                    }
                     markDirty();
+                  }}
+                  onBlur={() => {
+                    const secs = parseDuration(durationText);
+                    if (secs > 0) {
+                      const formatted = chartDuration(secs);
+                      setDurationText(formatted);
+                      syncFormHeader({ duration: formatted });
+                    }
                   }}
                   placeholder="3:30"
                   className="w-full rounded-lg border border-white/10 bg-[#151c29] px-2.5 py-1.5 text-sm text-white focus:border-amber-400/60 focus:outline-none"
@@ -554,7 +712,7 @@ export function SongEditorView({
             )}
             <div>
               <label className="block text-[10px] font-semibold uppercase tracking-wider text-slate-500 mb-1">
-                {settings.showTempoAndTimeSig ? 'Time Sig / ' : ''}Scroll (
+                {settings.showTempoAndTimeSig ? "Time Sig / " : ""}Scroll (
                 {defaultScrollSpeed.toFixed(1)}x)
               </label>
               <div className="flex items-center gap-2">
@@ -562,8 +720,9 @@ export function SongEditorView({
                   <input
                     value={timeSignature}
                     onChange={(e) => {
-                      setTimeSignature(e.target.value);
-                      setContent((prev) => rewriteHeaders(prev, { time: e.target.value }));
+                      const nextTime = e.target.value;
+                      setTimeSignature(nextTime);
+                      syncFormHeader({ time: nextTime.trim() });
                       markDirty();
                     }}
                     className="w-16 rounded-lg border border-white/10 bg-[#151c29] px-2 py-1.5 text-xs text-white focus:border-amber-400/60 focus:outline-none"
@@ -594,7 +753,9 @@ export function SongEditorView({
                     setTagsText(e.target.value);
                     markDirty();
                   }}
-                  placeholder={settings.showHelperText ? 'folk, ballad, opener' : ''}
+                  placeholder={
+                    settings.showHelperText ? "folk, ballad, opener" : ""
+                  }
                   className="w-full rounded-lg border border-white/10 bg-[#151c29] px-2.5 py-1.5 text-xs text-white focus:border-amber-400/60 focus:outline-none"
                 />
               </div>
@@ -610,7 +771,9 @@ export function SongEditorView({
                     setNotes(e.target.value);
                     markDirty();
                   }}
-                  placeholder={settings.showHelperText ? 'Count-in, harmony cue...' : ''}
+                  placeholder={
+                    settings.showHelperText ? "Count-in, harmony cue..." : ""
+                  }
                   className="w-full rounded-lg border border-white/10 bg-[#151c29] px-2.5 py-1.5 text-xs text-white focus:border-amber-400/60 focus:outline-none"
                 />
               </div>
@@ -622,21 +785,21 @@ export function SongEditorView({
       {/* Mobile Edit / Preview Tabs */}
       <div className="no-print lg:hidden flex border-b border-white/8 bg-[#0e131d]">
         <button
-          onClick={() => setMobileTab('edit')}
+          onClick={() => setMobileTab("edit")}
           className={`flex-1 py-2.5 text-xs font-semibold border-b-2 ${
-            mobileTab === 'edit'
-              ? 'border-amber-400 text-amber-300'
-              : 'border-transparent text-slate-400'
+            mobileTab === "edit"
+              ? "border-amber-400 text-amber-300"
+              : "border-transparent text-slate-400"
           }`}
         >
           ChordPro Editor
         </button>
         <button
-          onClick={() => setMobileTab('preview')}
+          onClick={() => setMobileTab("preview")}
           className={`flex-1 py-2.5 text-xs font-semibold border-b-2 ${
-            mobileTab === 'preview'
-              ? 'border-amber-400 text-amber-300'
-              : 'border-transparent text-slate-400'
+            mobileTab === "preview"
+              ? "border-amber-400 text-amber-300"
+              : "border-transparent text-slate-400"
           }`}
         >
           Live Preview
@@ -648,19 +811,22 @@ export function SongEditorView({
         {/* Editor Pane */}
         <div
           className={`no-print flex flex-col min-h-0 border-r border-white/8 ${
-            mobileTab === 'edit' ? 'flex' : 'hidden lg:flex'
+            mobileTab === "edit" ? "flex" : "hidden lg:flex"
           }`}
         >
           <div className="flex flex-wrap items-center gap-1.5 px-4 py-2 border-b border-white/8 bg-[#0e131d]">
             <button
-              onClick={() => insertAtCursor('[G]', 1)}
+              onClick={() => insertAtCursor("[G]", 1)}
               className="rounded-lg bg-white/6 hover:bg-white/12 px-2.5 py-1 text-xs font-mono text-amber-300 cursor-pointer"
             >
               [Chord]
             </button>
             <button
               onClick={() =>
-                insertAtCursor('\n{start_of_verse: Verse}\n\n{end_of_verse}\n', 25)
+                insertAtCursor(
+                  "\n{start_of_verse: Verse}\n\n{end_of_verse}\n",
+                  25,
+                )
               }
               className="rounded-lg bg-white/6 hover:bg-white/12 px-2.5 py-1 text-xs text-slate-200 cursor-pointer"
             >
@@ -668,7 +834,10 @@ export function SongEditorView({
             </button>
             <button
               onClick={() =>
-                insertAtCursor('\n{start_of_chorus: Chorus}\n\n{end_of_chorus}\n', 27)
+                insertAtCursor(
+                  "\n{start_of_chorus: Chorus}\n\n{end_of_chorus}\n",
+                  27,
+                )
               }
               className="rounded-lg bg-white/6 hover:bg-white/12 px-2.5 py-1 text-xs text-slate-200 cursor-pointer"
             >
@@ -676,14 +845,14 @@ export function SongEditorView({
             </button>
             {settings.showSongComments && (
               <button
-                onClick={() => insertAtCursor('\n{comment: }\n', 11)}
+                onClick={() => insertAtCursor("\n{comment: }\n", 11)}
                 className="rounded-lg bg-white/6 hover:bg-white/12 px-2.5 py-1 text-xs text-slate-200 cursor-pointer"
               >
                 + Note
               </button>
             )}
             <button
-              onClick={() => insertAtCursor('\n{drop}\n', 8)}
+              onClick={() => insertAtCursor("\n{drop}\n", 8)}
               className="flex items-center gap-1 rounded-lg bg-sky-500/15 border border-sky-400/30 hover:bg-sky-500/25 px-2.5 py-1 text-xs font-semibold text-sky-300 cursor-pointer"
               title="Insert a manual 'Drop To Here' scroll point for Bluetooth footswitch jumping (optional label: {drop: Chorus})"
             >
@@ -719,8 +888,8 @@ export function SongEditorView({
             style={{ fontSize: `${settings.editorFontSize}px` }}
             placeholder={
               settings.showHelperText
-                ? 'Paste chords-over-lyrics and click Convert Chords, or type ChordPro directly...'
-                : ''
+                ? "Paste chords-over-lyrics and click Convert Chords, or type ChordPro directly..."
+                : ""
             }
             className="flex-1 w-full resize-none bg-[#0b0e14] p-4 md:p-5 font-mono leading-relaxed text-slate-200 focus:outline-none"
           />
@@ -729,7 +898,7 @@ export function SongEditorView({
         {/* Live Preview Pane */}
         <div
           className={`flex flex-col min-h-0 bg-[#0d111a] ${
-            mobileTab === 'preview' ? 'flex' : 'hidden lg:flex'
+            mobileTab === "preview" ? "flex" : "hidden lg:flex"
           }`}
         >
           <div className="no-print flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-b border-white/8 bg-[#0e131d]">
@@ -746,7 +915,11 @@ export function SongEditorView({
                   {capoState.soundingKey || key}
                   {previewTranspose !== 0 && (
                     <span className="text-slate-400 font-normal ml-1">
-                      ({previewTranspose > 0 ? `+${previewTranspose}` : previewTranspose})
+                      (
+                      {previewTranspose > 0
+                        ? `+${previewTranspose}`
+                        : previewTranspose}
+                      )
                     </span>
                   )}
                 </span>
@@ -772,7 +945,9 @@ export function SongEditorView({
 
               <select
                 value={previewCapo}
-                onChange={(e) => setPreviewCapo(parseInt(e.target.value, 10) || 0)}
+                onChange={(e) =>
+                  setPreviewCapo(parseInt(e.target.value, 10) || 0)
+                }
                 className="rounded-lg border border-white/10 bg-[#151c29] px-2 py-1 text-xs text-slate-200 focus:outline-none"
                 title="Preview guitar capo shapes"
               >
@@ -804,8 +979,8 @@ export function SongEditorView({
                 onClick={() => setNashvilleMode((v) => !v)}
                 className={`flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium border cursor-pointer ${
                   nashvilleMode
-                    ? 'border-amber-400/50 bg-amber-500/20 text-amber-300'
-                    : 'border-white/10 bg-[#151c29] text-slate-300 hover:text-white'
+                    ? "border-amber-400/50 bg-amber-500/20 text-amber-300"
+                    : "border-white/10 bg-[#151c29] text-slate-300 hover:text-white"
                 }`}
                 title="Toggle Nashville Numbers"
               >
@@ -815,7 +990,9 @@ export function SongEditorView({
               <select
                 value={accidentalPreference}
                 onChange={(e) =>
-                  setAccidentalPreference(e.target.value as AccidentalPreference)
+                  setAccidentalPreference(
+                    e.target.value as AccidentalPreference,
+                  )
                 }
                 className="rounded-lg border border-white/10 bg-[#151c29] px-2 py-1 text-xs text-slate-300 focus:outline-none"
               >
@@ -831,8 +1008,10 @@ export function SongEditorView({
               <h2 className="text-2xl font-bold text-slate-900">{title}</h2>
               <p className="text-sm text-slate-600">
                 {artist} • Key: {capoState.soundingKey}
-                {previewCapo > 0 ? ` (Capo ${previewCapo}, play ${capoState.playedKey})` : ''}
-                {tempo ? ` • ${tempo} BPM` : ''}
+                {previewCapo > 0
+                  ? ` (Capo ${previewCapo}, play ${capoState.playedKey})`
+                  : ""}
+                {tempo ? ` • ${tempo} BPM` : ""}
               </p>
             </div>
             {previewCapo > 0 && settings.showHelperText && (
@@ -842,7 +1021,8 @@ export function SongEditorView({
                 </span>
                 <span>•</span>
                 <span>
-                  Capo {previewCapo}: play <strong>{capoState.playedKey}</strong> shapes
+                  Capo {previewCapo}: play{" "}
+                  <strong>{capoState.playedKey}</strong> shapes
                 </span>
               </div>
             )}

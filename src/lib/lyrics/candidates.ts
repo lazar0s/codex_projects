@@ -9,7 +9,7 @@ const SOURCE_SHORT_LABELS: Record<LyricsCandidate["source"], string> = {
 };
 
 const SKIP_SNIPPET_LINE_RE =
-  /^(?:\{[^}]+\}|\[[^\]]+\]|(?:στίχοι|στιχοι|μουσική|μουσικη|ερμηνεία|ερμηνεια|πρώτη εκτέλεση|lyrics?|music|artist|title|album)\s*:)/i;
+  /^(?:\{[^}]+\}|\[[^\]]+\]|(?:στίχοι|στιχοι|μουσική|μουσικη|ερμηνεία|ερμηνεια|πρώτη εκτέλεση|πρωτη εκτελεση|έτος|ετος|lyrics?|music|artist|title|album)\s*:)/i;
 
 /**
  * Removes duplicate candidate entries by ID while preserving their ranked order.

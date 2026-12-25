@@ -1,6 +1,6 @@
 export interface ProxySearchItem {
   id: string;
-  source: 'stixoi.info' | 'greeklyrics.gr';
+  source: "stixoi.info" | "greeklyrics.gr";
   title: string;
   artist: string;
   subtitle: string;
@@ -9,7 +9,7 @@ export interface ProxySearchItem {
 
 export interface ProxySongDetail {
   id: string;
-  source: 'stixoi.info' | 'greeklyrics.gr';
+  source: "stixoi.info" | "greeklyrics.gr";
   title: string;
   artist: string;
   plainLyrics: string;
@@ -19,12 +19,19 @@ export interface ProxySongDetail {
 
 export function decodeHtmlEntities(input: string): string;
 export function stripHtmlTags(input: string): string;
+export function stripGreekCapitalAccents(input: string): string;
 export function isAllowedGreekLyricsUrl(rawUrl: string): URL | null;
 export function detectAntiBotChallenge(status: number, html: string): boolean;
 export function parseStixoiSearchHtml(html: string): ProxySearchItem[];
-export function parseStixoiSongHtml(html: string, url?: string): ProxySongDetail;
+export function parseStixoiSongHtml(
+  html: string,
+  url?: string,
+): ProxySongDetail;
 export function parseGreekLyricsSearchHtml(html: string): ProxySearchItem[];
-export function parseGreekLyricsSongHtml(html: string, url?: string): ProxySongDetail;
+export function parseGreekLyricsSongHtml(
+  html: string,
+  url?: string,
+): ProxySongDetail;
 
 export function handleLyricsProxyRequest(
   req: { method?: string; url?: string },

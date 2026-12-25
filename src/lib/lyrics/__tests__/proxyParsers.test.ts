@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from "vitest";
 import {
   detectAntiBotChallenge,
   isAllowedGreekLyricsUrl,
@@ -6,33 +6,37 @@ import {
   parseGreekLyricsSongHtml,
   parseStixoiSearchHtml,
   parseStixoiSongHtml,
-} from '../../../../server/lyricsProxyCore.mjs';
+} from "../../../../server/lyricsProxyCore.mjs";
 
-describe('Greek lyrics proxy parsers & SSRF safety', () => {
-  it('enforces strict host allowlist for song detail URLs', () => {
-    expect(isAllowedGreekLyricsUrl('https://www.stixoi.info/songs/1165')?.hostname).toBe(
-      'www.stixoi.info',
-    );
+describe("Greek lyrics proxy parsers & SSRF safety", () => {
+  it("enforces strict host allowlist for song detail URLs", () => {
     expect(
-      isAllowedGreekLyricsUrl('https://www.greeklyrics.gr/songs/sinnefiasmeni-kiriaki')
-        ?.hostname,
-    ).toBe('www.greeklyrics.gr');
-    expect(isAllowedGreekLyricsUrl('http://localhost:3000/secret')).toBeNull();
-    expect(isAllowedGreekLyricsUrl('https://example.com/songs/1')).toBeNull();
-    expect(isAllowedGreekLyricsUrl('file:///etc/passwd')).toBeNull();
+      isAllowedGreekLyricsUrl("https://www.stixoi.info/songs/1165")?.hostname,
+    ).toBe("www.stixoi.info");
+    expect(
+      isAllowedGreekLyricsUrl(
+        "https://www.greeklyrics.gr/songs/sinnefiasmeni-kiriaki",
+      )?.hostname,
+    ).toBe("www.greeklyrics.gr");
+    expect(isAllowedGreekLyricsUrl("http://localhost:3000/secret")).toBeNull();
+    expect(isAllowedGreekLyricsUrl("https://example.com/songs/1")).toBeNull();
+    expect(isAllowedGreekLyricsUrl("file:///etc/passwd")).toBeNull();
   });
 
-  it('detects anti-bot challenges without attempting to bypass', () => {
-    expect(detectAntiBotChallenge(403, '<html>Forbidden</html>')).toBe(true);
+  it("detects anti-bot challenges without attempting to bypass", () => {
+    expect(detectAntiBotChallenge(403, "<html>Forbidden</html>")).toBe(true);
     expect(
-      detectAntiBotChallenge(200, '<html><title>Just a moment...</title></html>'),
+      detectAntiBotChallenge(
+        200,
+        "<html><title>Just a moment...</title></html>",
+      ),
     ).toBe(true);
-    expect(detectAntiBotChallenge(200, '<html><body>Normal lyrics</body></html>')).toBe(
-      false,
-    );
+    expect(
+      detectAntiBotChallenge(200, "<html><body>Normal lyrics</body></html>"),
+    ).toBe(false);
   });
 
-  it('parses stixoi.info search results and song detail HTML + JSON-LD', () => {
+  it("parses stixoi.info search results and song detail HTML + JSON-LD", () => {
     const searchHtml = `
       <div>
         <a href="/songs/1165">Συννεφιασμένη Κυριακή · Τσιτσάνης Βασίλης · Τσιτσάνης Βασίλης, Γκούβερης Αλέκος 1965</a>
@@ -42,11 +46,11 @@ describe('Greek lyrics proxy parsers & SSRF safety', () => {
     const hits = parseStixoiSearchHtml(searchHtml);
     expect(hits).toHaveLength(1);
     expect(hits[0]).toMatchObject({
-      id: 'stixoi:1165',
-      source: 'stixoi.info',
-      title: 'Συννεφιασμένη Κυριακή',
-      artist: 'Τσιτσάνης Βασίλης',
-      detailUrl: 'https://www.stixoi.info/songs/1165',
+      id: "stixoi:1165",
+      source: "stixoi.info",
+      title: "Συννεφιασμένη Κυριακή",
+      artist: "Τσιτσάνης Βασίλης",
+      detailUrl: "https://www.stixoi.info/songs/1165",
     });
 
     const songHtml = `
@@ -67,17 +71,21 @@ describe('Greek lyrics proxy parsers & SSRF safety', () => {
         </body>
       </html>
     `;
-    const song = parseStixoiSongHtml(songHtml, 'https://www.stixoi.info/songs/1165');
-    expect(song.title).toBe('Συννεφιασμένη Κυριακή');
-    expect(song.artist).toBe('Τσιτσάνης Βασίλης');
-    expect(song.creditsNote).toContain('Μουσική: Τσιτσάνης Βασίλης');
-    expect(song.creditsNote).toContain('Στίχοι: Γκούβερης Αλέκος');
+    const song = parseStixoiSongHtml(
+      songHtml,
+      "https://www.stixoi.info/songs/1165",
+    );
+    expect(song.title).toBe("Συννεφιασμένη Κυριακή");
+    expect(song.artist).toBe("Τσιτσάνης Βασίλης");
+    expect(song.creditsNote).toContain("Μουσική: Τσιτσάνης Βασίλης");
+    expect(song.creditsNote).toContain("Στίχοι: Γκούβερης Αλέκος");
+    expect(song.creditsNote).toContain("Ετος: 1965");
     expect(song.plainLyrics).toBe(
-      'Συννεφιασμένη Κυριακή,\nμοιάζεις με την καρδιά μου\n\nΌταν σε βλέπω βροχερή,',
+      "Συννεφιασμένη Κυριακή,\nμοιάζεις με την καρδιά μου\n\nΟταν σε βλέπω βροχερή,",
     );
   });
 
-  it('parses greeklyrics.gr search rows and song lyrics while excluding English translation', () => {
+  it("parses greeklyrics.gr search rows and song lyrics while excluding English translation", () => {
     const searchHtml = `
       <table>
         <tr>
@@ -90,9 +98,9 @@ describe('Greek lyrics proxy parsers & SSRF safety', () => {
     const hits = parseGreekLyricsSearchHtml(searchHtml);
     expect(hits).toHaveLength(1);
     expect(hits[0]).toMatchObject({
-      source: 'greeklyrics.gr',
-      title: 'Συννεφιασμένη Κυριακή',
-      artist: 'Μπέλλου Σωτηρία, Τσαουσάκης Πρόδρομος',
+      source: "greeklyrics.gr",
+      title: "Συννεφιασμένη Κυριακή",
+      artist: "Μπέλλου Σωτηρία, Τσαουσάκης Πρόδρομος",
     });
 
     const songHtml = `
@@ -116,11 +124,13 @@ describe('Greek lyrics proxy parsers & SSRF safety', () => {
     `;
     const song = parseGreekLyricsSongHtml(
       songHtml,
-      'https://www.greeklyrics.gr/songs/bellou-sotiria-sinnefiasmeni-kiriaki',
+      "https://www.greeklyrics.gr/songs/bellou-sotiria-sinnefiasmeni-kiriaki",
     );
-    expect(song.title).toBe('Συννεφιασμένη Κυριακή');
-    expect(song.artist).toBe('Μπέλλου Σωτηρία');
-    expect(song.plainLyrics).toContain('Σαν συννεφιασμένη μέρα\nΜοιάζει η δόλια μου η καρδιά');
-    expect(song.plainLyrics).not.toContain('My poor heart');
+    expect(song.title).toBe("Συννεφιασμένη Κυριακή");
+    expect(song.artist).toBe("Μπέλλου Σωτηρία");
+    expect(song.plainLyrics).toContain(
+      "Σαν συννεφιασμένη μέρα\nΜοιάζει η δόλια μου η καρδιά",
+    );
+    expect(song.plainLyrics).not.toContain("My poor heart");
   });
 });

@@ -60,12 +60,27 @@ export default function App() {
   const [pendingImportBundle, setPendingImportBundle] =
     useState<BandShareBundle | null>(null);
 
+  const editorDirtyRef = useRef(false);
+  const handleEditorDirtyChange = useCallback((isDirty: boolean) => {
+    editorDirtyRef.current = isDirty;
+  }, []);
+  const confirmLeaveDirtyEditor = useCallback(() => {
+    if (!editorDirtyRef.current) return true;
+    const ok = window.confirm(
+      "You have unsaved song changes. Discard them and leave the editor?",
+    );
+    if (ok) {
+      editorDirtyRef.current = false;
+    }
+    return ok;
+  }, []);
+
   const {
     route,
     sharePayload,
     navigate: changeRoute,
     clearSharePayload,
-  } = useHashRoute();
+  } = useHashRoute(confirmLeaveDirtyEditor);
 
   const loadedSongs = useLiveQuery(() => db.songs.toArray(), []);
   const rawSongs = loadedSongs ?? [];
@@ -171,6 +186,18 @@ export default function App() {
     [rawBands],
   );
 
+  useEffect(() => {
+    if (!ready || !loadedBands) return;
+    const filter = settings.activeBandFilter;
+    if (
+      filter !== "all" &&
+      filter !== "personal" &&
+      !bands.some((b) => b.id === filter)
+    ) {
+      void updateSettings({ activeBandFilter: "all" });
+    }
+  }, [ready, loadedBands, bands, settings.activeBandFilter]);
+
   const quickStageSetlistId = useMemo(() => {
     const ids = new Set(songs.map((song) => song.id));
     return (
@@ -218,6 +245,7 @@ export default function App() {
 
   const navigate = useCallback(
     (next: Route, replace = false) => {
+      if (!confirmLeaveDirtyEditor()) return;
       if (next.view === "stage-setlist" && !onStage) {
         const list = setlists.find((sl) => sl.id === next.setlistId);
         const { queue, missing } = playableQueue(list, songs);
@@ -239,7 +267,7 @@ export default function App() {
       } else changeRoute(next, replace);
       setRecovery(undefined);
     },
-    [onStage, setlists, songs, changeRoute, notify],
+    [onStage, setlists, songs, changeRoute, notify, confirmLeaveDirtyEditor],
   );
 
   const handleImportBundle = async (
@@ -452,6 +480,7 @@ export default function App() {
               settings={settings}
               navigate={navigate}
               notify={notify}
+              onDirtyChange={handleEditorDirtyChange}
             />
           )}
 
@@ -463,6 +492,7 @@ export default function App() {
               settings={settings}
               navigate={navigate}
               notify={notify}
+              onDirtyChange={handleEditorDirtyChange}
             />
           )}
 
