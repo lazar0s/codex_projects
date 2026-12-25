@@ -235,25 +235,6 @@ export function StageView({
 
   const wakeLock = useWakeLock(settings.keepAwake);
 
-  // Visual silent BPM metronome pulse
-  const [beatTick, setBeatTick] = useState(false);
-  useEffect(() => {
-    if (
-      !settings.visualMetronome ||
-      !currentSong?.tempo ||
-      currentSong.tempo <= 0
-    ) {
-      setBeatTick(false);
-      return;
-    }
-    const intervalMs = Math.max(200, Math.round(60_000 / currentSong.tempo));
-    const timer = window.setInterval(() => {
-      setBeatTick(true);
-      window.setTimeout(() => setBeatTick(false), 160);
-    }, intervalMs);
-    return () => window.clearInterval(timer);
-  }, [settings.visualMetronome, currentSong?.tempo, currentSong?.id]);
-
   const goToIndex = useCallback(
     (idx: number) => {
       if (mode !== "setlist" || !setlist) return;
@@ -687,14 +668,17 @@ export function StageView({
               <span className="text-sm md:text-base font-bold truncate max-w-[160px] sm:max-w-[260px]">
                 {currentSong.title}
               </span>
-              {settings.visualMetronome && currentSong.tempo && (
-                <span
-                  className={`inline-block h-2.5 w-2.5 rounded-full bg-amber-400 shrink-0 ${
-                    beatTick ? "bpm-pulse-beat" : "opacity-45"
-                  }`}
-                  title={`${currentSong.tempo} BPM visual pulse`}
-                />
-              )}
+              {settings.visualMetronome &&
+                currentSong.tempo &&
+                currentSong.tempo > 0 && (
+                  <span
+                    className="inline-block h-2.5 w-2.5 rounded-full bg-amber-400 shrink-0 bpm-pulse-beat"
+                    style={{
+                      animationDuration: `${Math.max(0.2, 60 / currentSong.tempo).toFixed(3)}s`,
+                    }}
+                    title={`${currentSong.tempo} BPM visual pulse`}
+                  />
+                )}
             </div>
             {showSubtitleInfo && (
               <div className="flex items-center gap-2 text-[11px] opacity-70">
@@ -908,12 +892,14 @@ export function StageView({
       tabIndex={-1}
       className={`fixed inset-0 z-40 flex flex-col ${bgClass} select-none focus:outline-none`}
     >
-      {/* Top Progress Strip */}
+      {/* Top Progress Strip (GPU-composited scaleX) */}
       {settings.showStageProgressBar && (
-        <div className="h-1 w-full bg-white/8 shrink-0">
+        <div className="h-1 w-full bg-white/8 shrink-0 overflow-hidden">
           <div
-            className="h-full bg-amber-400 transition-[width] duration-150"
-            style={{ width: `${Math.round(autoScroll.progress * 100)}%` }}
+            className="h-full w-full origin-left bg-amber-400 transition-transform duration-100 will-change-transform"
+            style={{
+              transform: `scaleX(${Math.max(0, Math.min(1, autoScroll.progress))})`,
+            }}
           />
         </div>
       )}

@@ -78,9 +78,14 @@ export function isAllowedGreekLyricsUrl(rawUrl) {
     const parsed = new URL(rawUrl.trim());
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:")
       return null;
+    if (parsed.username || parsed.password) return null;
+    if (parsed.port && parsed.port !== "443" && parsed.port !== "80") {
+      return null;
+    }
     const host = parsed.hostname.toLowerCase();
     if (!ALLOWED_HOSTS.has(host)) return null;
     parsed.protocol = "https:";
+    parsed.port = "";
     return parsed;
   } catch {
     return null;
@@ -423,36 +428,170 @@ export function parseGreekLyricsSongHtml(html, url = "") {
   };
 }
 
-// ---------- Network Fetch Helpers & HTTP Handler ----------
+// ---------- Network Fetch Helpers, TTL Cache & HTTP Handler ----------
 
-async function fetchExternalHtml(targetUrl) {
-  const res = await fetch(targetUrl, {
-    headers: {
-      Accept: "text/html,application/xhtml+xml",
-      "Accept-Language": "el-GR,el;q=0.9,en;q=0.7",
-      "User-Agent": "Mozilla/5.0 (compatible; SetlistStudioLocalCompanion/1.0)",
-    },
-    signal: AbortSignal.timeout(10_000),
-  });
+const MAX_HTML_BYTES = 2 * 1024 * 1024; // 2 MB cap
+const MAX_REDIRECTS = 3;
+const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const CACHE_MAX_ENTRIES = 120;
+const responseCache = new Map();
 
-  const html = await res.text();
-  if (detectAntiBotChallenge(res.status, html)) {
-    const err = new Error(
-      `Site returned an anti-bot challenge or HTTP ${res.status}. Open in browser and use Smart Paste instead.`,
-    );
-    err.blocked = true;
-    throw err;
-  }
-  if (!res.ok) {
-    throw new Error(`Upstream HTTP ${res.status}`);
-  }
-  return html;
+export function clearLyricsProxyCache() {
+  responseCache.clear();
 }
 
-function sendJson(res, statusCode, payload) {
+function getCachedPayload(key) {
+  const entry = responseCache.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    responseCache.delete(key);
+    return null;
+  }
+  responseCache.delete(key);
+  responseCache.set(key, entry);
+  return entry.value;
+}
+
+function setCachedPayload(key, value) {
+  if (responseCache.has(key)) {
+    responseCache.delete(key);
+  } else if (responseCache.size >= CACHE_MAX_ENTRIES) {
+    const oldestKey = responseCache.keys().next().value;
+    if (oldestKey !== undefined) responseCache.delete(oldestKey);
+  }
+  responseCache.set(key, {
+    value,
+    expiresAt: Date.now() + CACHE_TTL_MS,
+  });
+}
+
+export function resolveAllowedCorsOrigin(originHeader) {
+  if (!originHeader || typeof originHeader !== "string") return null;
+  try {
+    const parsed = new URL(originHeader);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:")
+      return null;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === "localhost" ||
+      host === "127.0.0.1" ||
+      host === "[::1]" ||
+      host === "::1" ||
+      /^192\.168\.\d{1,3}\.\d{1,3}$/.test(host) ||
+      /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host) ||
+      /^172\.(?:1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}$/.test(host)
+    ) {
+      return parsed.origin;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function readSizeCappedText(res) {
+  const declaredLength = Number(res.headers.get("content-length") || "0");
+  if (declaredLength > MAX_HTML_BYTES) {
+    throw new Error("Upstream HTML exceeded maximum allowed size.");
+  }
+  if (!res.body || typeof res.body.getReader !== "function") {
+    const text = await res.text();
+    if (text.length > MAX_HTML_BYTES) {
+      throw new Error("Upstream HTML exceeded maximum allowed size.");
+    }
+    return text;
+  }
+
+  const reader = res.body.getReader();
+  const chunks = [];
+  let totalBytes = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        totalBytes += value.byteLength;
+        if (totalBytes > MAX_HTML_BYTES) {
+          await reader.cancel();
+          throw new Error("Upstream HTML exceeded maximum allowed size.");
+        }
+        chunks.push(value);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const merged = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder("utf-8").decode(merged);
+}
+
+async function fetchExternalHtml(initialUrl) {
+  let currentUrl = initialUrl;
+
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    const allowed = isAllowedGreekLyricsUrl(currentUrl);
+    if (!allowed) {
+      throw new Error("Blocked redirect to disallowed host.");
+    }
+
+    const res = await fetch(allowed.toString(), {
+      headers: {
+        Accept: "text/html,application/xhtml+xml",
+        "Accept-Language": "el-GR,el;q=0.9,en;q=0.7",
+        "User-Agent":
+          "Mozilla/5.0 (compatible; SetlistStudioLocalCompanion/1.0)",
+      },
+      redirect: "manual",
+      signal: AbortSignal.timeout(10_000),
+    });
+
+    if (res.status >= 300 && res.status < 400) {
+      const locationHeader = res.headers.get("location");
+      if (!locationHeader) {
+        throw new Error(`Upstream redirect (${res.status}) missing Location.`);
+      }
+      if (hop === MAX_REDIRECTS) {
+        throw new Error("Too many upstream redirects.");
+      }
+      currentUrl = new URL(locationHeader, allowed).toString();
+      continue;
+    }
+
+    const html = await readSizeCappedText(res);
+    if (detectAntiBotChallenge(res.status, html)) {
+      const err = new Error(
+        `Site returned an anti-bot challenge or HTTP ${res.status}. Open in browser and use Smart Paste instead.`,
+      );
+      err.blocked = true;
+      throw err;
+    }
+    if (!res.ok) {
+      throw new Error(`Upstream HTTP ${res.status}`);
+    }
+    return html;
+  }
+
+  throw new Error("Too many upstream redirects.");
+}
+
+function sendJson(req, res, statusCode, payload) {
   res.statusCode = statusCode;
   res.setHeader("Content-Type", "application/json; charset=utf-8");
-  res.setHeader("Access-Control-Allow-Origin", "*");
+  const origin =
+    req?.headers && typeof req.headers.origin === "string"
+      ? resolveAllowedCorsOrigin(req.headers.origin)
+      : null;
+  if (origin) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Vary", "Origin");
+  }
   res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type");
   res.end(JSON.stringify(payload));
@@ -465,7 +604,7 @@ export async function handleLyricsProxyRequest(req, res) {
   }
 
   if (req.method === "OPTIONS") {
-    sendJson(res, 200, { ok: true });
+    sendJson(req, res, 200, { ok: true });
     return true;
   }
 
@@ -473,7 +612,7 @@ export async function handleLyricsProxyRequest(req, res) {
   const pathname = parsedUrl.pathname;
 
   if (pathname === "/api/lyrics/health") {
-    sendJson(res, 200, {
+    sendJson(req, res, 200, {
       ok: true,
       sources: ["stixoi.info", "greeklyrics.gr"],
     });
@@ -485,7 +624,14 @@ export async function handleLyricsProxyRequest(req, res) {
     const source = (parsedUrl.searchParams.get("source") || "all").trim();
 
     if (!q) {
-      sendJson(res, 400, { error: "Missing query parameter q" });
+      sendJson(req, res, 400, { error: "Missing query parameter q" });
+      return true;
+    }
+
+    const cacheKey = `search:${source}:${q.toLowerCase()}`;
+    const cached = getCachedPayload(cacheKey);
+    if (cached) {
+      sendJson(req, res, 200, cached);
       return true;
     }
 
@@ -527,8 +673,11 @@ export async function handleLyricsProxyRequest(req, res) {
       }
     }
 
-    // Interleave results nicely when querying both sources
-    sendJson(res, 200, { results, warnings });
+    const payload = { results, warnings };
+    if (results.length > 0 && warnings.length === 0) {
+      setCachedPayload(cacheKey, payload);
+    }
+    sendJson(req, res, 200, payload);
     return true;
   }
 
@@ -537,31 +686,40 @@ export async function handleLyricsProxyRequest(req, res) {
     const allowedUrl = isAllowedGreekLyricsUrl(targetParam);
 
     if (!allowedUrl) {
-      sendJson(res, 400, {
+      sendJson(req, res, 400, {
         error: "Only stixoi.info and greeklyrics.gr song URLs are allowed.",
       });
       return true;
     }
 
+    const canonicalUrl = allowedUrl.toString();
+    const cacheKey = `song:${canonicalUrl}`;
+    const cachedSong = getCachedPayload(cacheKey);
+    if (cachedSong) {
+      sendJson(req, res, 200, { song: cachedSong });
+      return true;
+    }
+
     try {
-      const html = await fetchExternalHtml(allowedUrl.toString());
+      const html = await fetchExternalHtml(canonicalUrl);
       const host = allowedUrl.hostname.toLowerCase();
       const song = host.includes("stixoi.info")
-        ? parseStixoiSongHtml(html, allowedUrl.toString())
-        : parseGreekLyricsSongHtml(html, allowedUrl.toString());
+        ? parseStixoiSongHtml(html, canonicalUrl)
+        : parseGreekLyricsSongHtml(html, canonicalUrl);
 
       if (!song.plainLyrics) {
-        sendJson(res, 404, {
+        sendJson(req, res, 404, {
           error:
             "Could not find lyrics text on that page. Try opening in browser and using Smart Paste.",
         });
         return true;
       }
 
-      sendJson(res, 200, { song });
+      setCachedPayload(cacheKey, song);
+      sendJson(req, res, 200, { song });
     } catch (err) {
       const status = err && err.blocked ? 403 : 502;
-      sendJson(res, status, {
+      sendJson(req, res, status, {
         error:
           err instanceof Error
             ? err.message
@@ -572,6 +730,6 @@ export async function handleLyricsProxyRequest(req, res) {
     return true;
   }
 
-  sendJson(res, 404, { error: "Unknown /api/lyrics endpoint." });
+  sendJson(req, res, 404, { error: "Unknown /api/lyrics endpoint." });
   return true;
 }

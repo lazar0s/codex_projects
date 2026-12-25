@@ -7,22 +7,24 @@ import {
   type Session,
 } from "./lib/performance";
 import type { Route } from "./hooks/useHashRoute";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "./db/database";
 import { seedDatabaseIfEmpty } from "./db/seed";
 import { updateSettings } from "./db/repository";
 import { Layout } from "./components/Layout";
-import { ShareImportModal } from "./components/ShareImportModal";
 import { ToastContainer, type ToastMessage } from "./components/Toast";
 import { useHashRoute } from "./hooks/useHashRoute";
 import { SongLibraryView } from "./features/songs/SongLibraryView";
-import { SongEditorView } from "./features/songs/SongEditorView";
 import { SetlistListView } from "./features/setlists/SetlistListView";
-import { SetlistDetailView } from "./features/setlists/SetlistDetailView";
-import { StageView } from "./features/stage/StageView";
-import { BandSyncView } from "./features/sync/BandSyncView";
-import { SettingsView } from "./features/settings/SettingsView";
 import { applyThemeToDocument } from "./lib/theme";
 import { decodeShareLink, importBundleIntoDb } from "./sync/bundleSync";
 import type { BandShareBundle } from "./sync/types";
@@ -31,6 +33,37 @@ import {
   DEFAULT_SETTINGS,
   type AppSettings,
 } from "./types/models";
+
+const SongEditorView = lazy(() =>
+  import("./features/songs/SongEditorView").then((m) => ({
+    default: m.SongEditorView,
+  })),
+);
+const SetlistDetailView = lazy(() =>
+  import("./features/setlists/SetlistDetailView").then((m) => ({
+    default: m.SetlistDetailView,
+  })),
+);
+const StageView = lazy(() =>
+  import("./features/stage/StageView").then((m) => ({
+    default: m.StageView,
+  })),
+);
+const BandSyncView = lazy(() =>
+  import("./features/sync/BandSyncView").then((m) => ({
+    default: m.BandSyncView,
+  })),
+);
+const SettingsView = lazy(() =>
+  import("./features/settings/SettingsView").then((m) => ({
+    default: m.SettingsView,
+  })),
+);
+const ShareImportModal = lazy(() =>
+  import("./components/ShareImportModal").then((m) => ({
+    default: m.ShareImportModal,
+  })),
+);
 
 export default function App() {
   const [startingError, setStartingError] = useState(false);
@@ -392,23 +425,25 @@ export default function App() {
     const setlist = setlists.find((sl) => sl.id === route.setlistId);
     return (
       <>
-        <StageView
-          key={JSON.stringify([route.setlistId, route.itemId, route.index])}
-          recovery={
-            recovery?.itemId === route.itemId &&
-            recovery?.setlistId === route.setlistId
-              ? recovery
-              : undefined
-          }
-          itemId={route.itemId}
-          mode="setlist"
-          setlist={setlist}
-          songIndex={route.index}
-          songs={songs}
-          settings={settings}
-          navigate={navigate}
-          notify={notify}
-        />
+        <Suspense fallback={<div className="fixed inset-0 bg-black" />}>
+          <StageView
+            key={JSON.stringify([route.setlistId, route.itemId, route.index])}
+            recovery={
+              recovery?.itemId === route.itemId &&
+              recovery?.setlistId === route.setlistId
+                ? recovery
+                : undefined
+            }
+            itemId={route.itemId}
+            mode="setlist"
+            setlist={setlist}
+            songIndex={route.index}
+            songs={songs}
+            settings={settings}
+            navigate={navigate}
+            notify={notify}
+          />
+        </Suspense>
         <ToastContainer
           toasts={toasts}
           onDismiss={(id) =>
@@ -423,20 +458,22 @@ export default function App() {
     const song = songs.find((s) => s.id === route.songId);
     return (
       <>
-        <StageView
-          key={route.songId}
-          recovery={
-            recovery?.songId === route.songId && !recovery.setlistId
-              ? recovery
-              : undefined
-          }
-          mode="song"
-          singleSong={song}
-          songs={songs}
-          settings={settings}
-          navigate={navigate}
-          notify={notify}
-        />
+        <Suspense fallback={<div className="fixed inset-0 bg-black" />}>
+          <StageView
+            key={route.songId}
+            recovery={
+              recovery?.songId === route.songId && !recovery.setlistId
+                ? recovery
+                : undefined
+            }
+            mode="song"
+            singleSong={song}
+            songs={songs}
+            settings={settings}
+            navigate={navigate}
+            notify={notify}
+          />
+        </Suspense>
         <ToastContainer
           toasts={toasts}
           onDismiss={(id) =>
@@ -462,89 +499,93 @@ export default function App() {
           isOnline={isOnline}
           quickStageSetlistId={quickStageSetlistId}
         >
-          {route.view === "songs" && (
-            <SongLibraryView
-              songs={songs}
-              bands={bands}
-              settings={settings}
-              navigate={navigate}
-              notify={notify}
-            />
-          )}
+          <Suspense fallback={null}>
+            {route.view === "songs" && (
+              <SongLibraryView
+                songs={songs}
+                bands={bands}
+                settings={settings}
+                navigate={navigate}
+                notify={notify}
+              />
+            )}
 
-          {route.view === "song-new" && (
-            <SongEditorView
-              song={undefined}
-              isNewDraft
-              bands={bands}
-              settings={settings}
-              navigate={navigate}
-              notify={notify}
-              onDirtyChange={handleEditorDirtyChange}
-            />
-          )}
+            {route.view === "song-new" && (
+              <SongEditorView
+                song={undefined}
+                isNewDraft
+                bands={bands}
+                settings={settings}
+                navigate={navigate}
+                notify={notify}
+                onDirtyChange={handleEditorDirtyChange}
+              />
+            )}
 
-          {route.view === "song-edit" && (
-            <SongEditorView
-              song={songs.find((s) => s.id === route.songId)}
-              isNewlyCreated={route.isNew}
-              bands={bands}
-              settings={settings}
-              navigate={navigate}
-              notify={notify}
-              onDirtyChange={handleEditorDirtyChange}
-            />
-          )}
+            {route.view === "song-edit" && (
+              <SongEditorView
+                song={songs.find((s) => s.id === route.songId)}
+                isNewlyCreated={route.isNew}
+                bands={bands}
+                settings={settings}
+                navigate={navigate}
+                notify={notify}
+                onDirtyChange={handleEditorDirtyChange}
+              />
+            )}
 
-          {route.view === "setlists" && (
-            <SetlistListView
-              setlists={setlists}
-              songs={songs}
-              bands={bands}
-              settings={settings}
-              navigate={navigate}
-              notify={notify}
-            />
-          )}
+            {route.view === "setlists" && (
+              <SetlistListView
+                setlists={setlists}
+                songs={songs}
+                bands={bands}
+                settings={settings}
+                navigate={navigate}
+                notify={notify}
+              />
+            )}
 
-          {route.view === "setlist-detail" && (
-            <SetlistDetailView
-              setlist={setlists.find((sl) => sl.id === route.setlistId)}
-              songs={songs}
-              bands={bands}
-              settings={settings}
-              navigate={navigate}
-              notify={notify}
-            />
-          )}
+            {route.view === "setlist-detail" && (
+              <SetlistDetailView
+                setlist={setlists.find((sl) => sl.id === route.setlistId)}
+                songs={songs}
+                bands={bands}
+                settings={settings}
+                navigate={navigate}
+                notify={notify}
+              />
+            )}
 
-          {route.view === "sync" && (
-            <BandSyncView
-              bands={bands}
-              songs={songs}
-              setlists={setlists}
-              outbox={outbox}
-              settings={settings}
-              onRequestImportBundle={(b) => setPendingImportBundle(b)}
-              notify={notify}
-            />
-          )}
+            {route.view === "sync" && (
+              <BandSyncView
+                bands={bands}
+                songs={songs}
+                setlists={setlists}
+                outbox={outbox}
+                settings={settings}
+                onRequestImportBundle={(b) => setPendingImportBundle(b)}
+                notify={notify}
+              />
+            )}
 
-          {route.view === "settings" && (
-            <SettingsView settings={settings} notify={notify} />
-          )}
+            {route.view === "settings" && (
+              <SettingsView settings={settings} notify={notify} />
+            )}
+          </Suspense>
         </Layout>
       </DeleteProvider>
 
       {pendingImportBundle && (
-        <ShareImportModal
-          bundle={pendingImportBundle}
-          onImport={handleImportBundle}
-          onCancel={() => {
-            setPendingImportBundle(null);
-            clearSharePayload();
-          }}
-        />
+        <Suspense fallback={null}>
+          <ShareImportModal
+            bundle={pendingImportBundle}
+            onImport={handleImportBundle}
+            onCancel={() => {
+              setPendingImportBundle(null);
+              clearSharePayload();
+            }}
+          />
+        </Suspense>
       )}
 
       <ToastContainer

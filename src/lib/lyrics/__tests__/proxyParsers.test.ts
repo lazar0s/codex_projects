@@ -1,15 +1,24 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  clearLyricsProxyCache,
   detectAntiBotChallenge,
+  handleLyricsProxyRequest,
   isAllowedGreekLyricsUrl,
   parseGreekLyricsSearchHtml,
   parseGreekLyricsSongHtml,
   parseStixoiSearchHtml,
   parseStixoiSongHtml,
+  resolveAllowedCorsOrigin,
 } from "../../../../server/lyricsProxyCore.mjs";
 
 describe("Greek lyrics proxy parsers & SSRF safety", () => {
-  it("enforces strict host allowlist for song detail URLs", () => {
+  afterEach(() => {
+    clearLyricsProxyCache();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("enforces strict host, port, and credential allowlist for song detail URLs", () => {
     expect(
       isAllowedGreekLyricsUrl("https://www.stixoi.info/songs/1165")?.hostname,
     ).toBe("www.stixoi.info");
@@ -21,6 +30,94 @@ describe("Greek lyrics proxy parsers & SSRF safety", () => {
     expect(isAllowedGreekLyricsUrl("http://localhost:3000/secret")).toBeNull();
     expect(isAllowedGreekLyricsUrl("https://example.com/songs/1")).toBeNull();
     expect(isAllowedGreekLyricsUrl("file:///etc/passwd")).toBeNull();
+    expect(
+      isAllowedGreekLyricsUrl("https://www.stixoi.info:8443/songs/1165"),
+    ).toBeNull();
+    expect(
+      isAllowedGreekLyricsUrl("https://user:pass@www.stixoi.info/songs/1165"),
+    ).toBeNull();
+  });
+
+  it("restricts CORS headers to localhost and private LAN origins", () => {
+    expect(resolveAllowedCorsOrigin("http://localhost:5173")).toBe(
+      "http://localhost:5173",
+    );
+    expect(resolveAllowedCorsOrigin("http://127.0.0.1:4197")).toBe(
+      "http://127.0.0.1:4197",
+    );
+    expect(resolveAllowedCorsOrigin("https://192.168.1.24:5173")).toBe(
+      "https://192.168.1.24:5173",
+    );
+    expect(resolveAllowedCorsOrigin("https://evil.example.com")).toBeNull();
+  });
+
+  it("caches song detail responses in memory and blocks off-domain upstream redirects", async () => {
+    const sampleHtml = `
+      <html><body><section id="lyrics">
+        <div data-line-index="0"><span>Συννεφιασμένη Κυριακή</span></div>
+      </section></body></html>
+    `;
+    const fetchSpy = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(sampleHtml, {
+          status: 200,
+          headers: { "content-type": "text/html" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(null, {
+          status: 302,
+          headers: { location: "https://evil.example.com/trap" },
+        }),
+      );
+    vi.stubGlobal("fetch", fetchSpy);
+
+    const callProxy = async (url: string, origin?: string) => {
+      const headers: Record<string, string> = {};
+      let body = "";
+      const res = {
+        statusCode: 200,
+        setHeader(k: string, v: string) {
+          headers[k.toLowerCase()] = v;
+        },
+        end(chunk = "") {
+          body = chunk;
+        },
+      };
+      await handleLyricsProxyRequest(
+        { method: "GET", url, headers: origin ? { origin } : {} },
+        res,
+      );
+      return { status: res.statusCode, headers, json: JSON.parse(body) };
+    };
+
+    const target = encodeURIComponent("https://www.stixoi.info/songs/1165");
+    const first = await callProxy(
+      `/api/lyrics/song?url=${target}`,
+      "http://localhost:5173",
+    );
+    expect(first.status).toBe(200);
+    expect(first.headers["access-control-allow-origin"]).toBe(
+      "http://localhost:5173",
+    );
+
+    // Second request hits the 5-minute TTL cache without calling fetch again
+    const second = await callProxy(
+      `/api/lyrics/song?url=${target}`,
+      "https://evil.example.com",
+    );
+    expect(second.status).toBe(200);
+    expect(second.headers["access-control-allow-origin"]).toBeUndefined();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    // Off-domain redirect on uncached URL is blocked cleanly
+    const redirectTarget = encodeURIComponent(
+      "https://www.stixoi.info/songs/9999",
+    );
+    const blocked = await callProxy(`/api/lyrics/song?url=${redirectTarget}`);
+    expect(blocked.status).toBe(502);
+    expect(blocked.json.error).toContain("disallowed host");
   });
 
   it("detects anti-bot challenges without attempting to bypass", () => {

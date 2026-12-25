@@ -1,7 +1,14 @@
-import { searchableLyrics } from '../../lib/chordpro/parser';
-import { headerConflicts } from '../../lib/chordpro/converter';
-import { useDeleteItem } from '../../components/DeleteProvider';
-import { useMemo, useRef, useState, type DragEvent } from 'react';
+import { searchableLyrics } from "../../lib/chordpro/parser";
+import { headerConflicts } from "../../lib/chordpro/converter";
+import { useDeleteItem } from "../../components/DeleteProvider";
+import {
+  lazy,
+  Suspense,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+} from "react";
 import {
   Clock,
   Copy,
@@ -14,28 +21,38 @@ import {
   Sparkles,
   Trash2,
   Upload,
-} from 'lucide-react';
-import { BatchLyricsModal } from '../../components/BatchLyricsModal';
+} from "lucide-react";
+import type { LyricsApplyPayload } from "../../components/LyricsFetcherModal";
 import {
-  LyricsFetcherModal,
-  type LyricsApplyPayload,
-} from '../../components/LyricsFetcherModal';
-import { exportSongToChordPro, parseImportedChordProFile } from '../../lib/chordpro/converter';
-import { formatDuration, slugifyFilename } from '../../lib/chordpro/format';
-import { normalizeForSearch } from '../../lib/greekText';
-import { duplicateSong, saveSong } from '../../db/repository';
-import type { AppSettings, Band, Song } from '../../types/models';
-import type { Route } from '../../hooks/useHashRoute';
+  exportSongToChordPro,
+  parseImportedChordProFile,
+} from "../../lib/chordpro/converter";
+import { formatDuration, slugifyFilename } from "../../lib/chordpro/format";
+import { normalizeForSearch } from "../../lib/greekText";
+import { duplicateSong, saveSong } from "../../db/repository";
+import type { AppSettings, Band, Song } from "../../types/models";
+import type { Route } from "../../hooks/useHashRoute";
+
+const BatchLyricsModal = lazy(() =>
+  import("../../components/BatchLyricsModal").then((m) => ({
+    default: m.BatchLyricsModal,
+  })),
+);
+const LyricsFetcherModal = lazy(() =>
+  import("../../components/LyricsFetcherModal").then((m) => ({
+    default: m.LyricsFetcherModal,
+  })),
+);
 
 interface SongLibraryViewProps {
   songs: Song[];
   bands: Band[];
   settings: AppSettings;
   navigate: (route: Route) => void;
-  notify: (text: string, tone?: 'success' | 'info' | 'error') => void;
+  notify: (text: string, tone?: "success" | "info" | "error") => void;
 }
 
-type SortKey = 'title' | 'artist' | 'key' | 'tempo' | 'updatedAt';
+type SortKey = "title" | "artist" | "key" | "tempo" | "updatedAt";
 
 export function SongLibraryView({
   songs,
@@ -45,10 +62,10 @@ export function SongLibraryView({
   notify,
 }: SongLibraryViewProps) {
   const deleteItem = useDeleteItem();
-  const [query, setQuery] = useState('');
-  const [keyFilter, setKeyFilter] = useState('all');
-  const [tagFilter, setTagFilter] = useState('all');
-  const [sortBy, setSortBy] = useState<SortKey>('title');
+  const [query, setQuery] = useState("");
+  const [keyFilter, setKeyFilter] = useState("all");
+  const [tagFilter, setTagFilter] = useState("all");
+  const [sortBy, setSortBy] = useState<SortKey>("title");
   const [dragOver, setDragOver] = useState(false);
   const [lyricsModalOpen, setLyricsModalOpen] = useState(false);
   const [batchModalOpen, setBatchModalOpen] = useState(false);
@@ -58,13 +75,16 @@ export function SongLibraryView({
   const bandMap = useMemo(() => new Map(bands.map((b) => [b.id, b])), [bands]);
 
   const workspaceSongs = useMemo(() => {
-    if (activeBandFilter === 'all') return songs;
-    if (activeBandFilter === 'personal') return songs.filter((s) => !s.bandId);
+    if (activeBandFilter === "all") return songs;
+    if (activeBandFilter === "personal") return songs.filter((s) => !s.bandId);
     return songs.filter((s) => s.bandId === activeBandFilter);
   }, [songs, activeBandFilter]);
 
   const availableKeys = useMemo(
-    () => Array.from(new Set(workspaceSongs.map((s) => s.key).filter(Boolean))).sort(),
+    () =>
+      Array.from(
+        new Set(workspaceSongs.map((s) => s.key).filter(Boolean)),
+      ).sort(),
     [workspaceSongs],
   );
 
@@ -74,23 +94,39 @@ export function SongLibraryView({
     return Array.from(set).sort();
   }, [workspaceSongs]);
 
-  const lyricText = useMemo(
-    () =>
-      new Map(
-        workspaceSongs.map((song) => [
-          song.id,
-          normalizeForSearch(searchableLyrics(song.content)),
-        ]),
-      ),
-    [workspaceSongs],
-  );
+  const lyricCacheRef = useRef<
+    Map<string, { updatedAt: string; text: string }>
+  >(new Map());
 
   const filteredSongs = useMemo(() => {
     const q = normalizeForSearch(query);
+    const cache = lyricCacheRef.current;
+
+    if (cache.size > songs.length * 2 + 16) {
+      const liveIds = new Set(songs.map((s) => s.id));
+      for (const id of cache.keys()) {
+        if (!liveIds.has(id)) cache.delete(id);
+      }
+    }
+
+    const getNormalizedLyrics = (song: Song): string => {
+      const cached = cache.get(song.id);
+      if (cached && cached.updatedAt === song.updatedAt) {
+        return cached.text;
+      }
+      const text = normalizeForSearch(searchableLyrics(song.content));
+      cache.set(song.id, { updatedAt: song.updatedAt, text });
+      return text;
+    };
+
     return workspaceSongs
       .filter((song) => {
-        if (keyFilter !== 'all' && song.key !== keyFilter) return false;
-        if (settings.showSongTags && tagFilter !== 'all' && !song.tags.includes(tagFilter)) {
+        if (keyFilter !== "all" && song.key !== keyFilter) return false;
+        if (
+          settings.showSongTags &&
+          tagFilter !== "all" &&
+          !song.tags.includes(tagFilter)
+        ) {
           return false;
         }
         if (!q) return true;
@@ -98,33 +134,45 @@ export function SongLibraryView({
           normalizeForSearch(song.title).includes(q) ||
           normalizeForSearch(song.artist).includes(q) ||
           song.tags.some((t) => normalizeForSearch(t).includes(q)) ||
-          lyricText.get(song.id)?.includes(q)
+          getNormalizedLyrics(song).includes(q)
         );
       })
       .sort((a, b) => {
         switch (sortBy) {
-          case 'artist':
-            return a.artist.localeCompare(b.artist) || a.title.localeCompare(b.title);
-          case 'key':
+          case "artist":
+            return (
+              a.artist.localeCompare(b.artist) || a.title.localeCompare(b.title)
+            );
+          case "key":
             return a.key.localeCompare(b.key) || a.title.localeCompare(b.title);
-          case 'tempo':
+          case "tempo":
             return (b.tempo ?? 0) - (a.tempo ?? 0);
-          case 'updatedAt':
+          case "updatedAt":
             return Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
           default:
             return a.title.localeCompare(b.title);
         }
       });
-  }, [workspaceSongs, lyricText, query, keyFilter, tagFilter, sortBy, settings.showSongTags]);
+  }, [
+    workspaceSongs,
+    songs,
+    query,
+    keyFilter,
+    tagFilter,
+    sortBy,
+    settings.showSongTags,
+  ]);
 
   const handleCreateSong = () => {
-    navigate({ view: 'song-new' });
+    navigate({ view: "song-new" });
   };
 
   const handleImportFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
     const defaultBand =
-      activeBandFilter !== 'all' && activeBandFilter !== 'personal' ? activeBandFilter : null;
+      activeBandFilter !== "all" && activeBandFilter !== "personal"
+        ? activeBandFilter
+        : null;
     let importedCount = 0;
     let lastId: string | null = null;
 
@@ -139,14 +187,17 @@ export function SongLibraryView({
         importedCount += 1;
         lastId = saved.id;
       } catch {
-        notify(`Could not import "${file.name}".`, 'error');
+        notify(`Could not import "${file.name}".`, "error");
       }
     }
 
     if (importedCount > 0) {
-      notify(`Imported ${importedCount} song${importedCount > 1 ? 's' : ''}.`, 'success');
+      notify(
+        `Imported ${importedCount} song${importedCount > 1 ? "s" : ""}.`,
+        "success",
+      );
       if (importedCount === 1 && lastId) {
-        navigate({ view: 'song-edit', songId: lastId, isNew: true });
+        navigate({ view: "song-edit", songId: lastId, isNew: true });
       }
     }
   };
@@ -162,48 +213,50 @@ export function SongLibraryView({
     if (
       conflicting.length &&
       !window.confirm(
-        'Chart and library differ for ' +
-          conflicting.join(', ') +
-          '. Export the library values?',
+        "Chart and library differ for " +
+          conflicting.join(", ") +
+          ". Export the library values?",
       )
     )
       return;
     const text = exportSongToChordPro(song);
-    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+    const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
     const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
+    const a = document.createElement("a");
     a.href = url;
     a.download = `${slugifyFilename(song.title)}.cho`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    notify(`Exported "${song.title}.cho"`, 'success');
+    notify(`Exported "${song.title}.cho"`, "success");
   };
 
   const handleCreateFromFetchedLyrics = async (payload: LyricsApplyPayload) => {
     const defaultBand =
-      activeBandFilter !== 'all' && activeBandFilter !== 'personal' ? activeBandFilter : null;
+      activeBandFilter !== "all" && activeBandFilter !== "personal"
+        ? activeBandFilter
+        : null;
     const created = await saveSong({
       bandId: defaultBand,
-      title: payload.title || 'Untitled Song',
-      artist: payload.artist || '',
-      key: 'Am',
+      title: payload.title || "Untitled Song",
+      artist: payload.artist || "",
+      key: "Am",
       capo: 0,
       tempo: null,
-      timeSignature: '4/4',
+      timeSignature: "4/4",
       durationSec: payload.durationSec || 210,
       tags: [],
-      notes: payload.creditsNote || '',
+      notes: payload.creditsNote || "",
       defaultScrollSpeed: 1.0,
       syncedLyrics: payload.syncedLyrics,
       content: payload.chordPro,
     });
-    notify(`Created "${created.title}" from fetched lyrics.`, 'success');
-    navigate({ view: 'song-edit', songId: created.id, isNew: true });
+    notify(`Created "${created.title}" from fetched lyrics.`, "success");
+    navigate({ view: "song-edit", songId: created.id, isNew: true });
   };
 
-  const handleDeleteSong = (song: Song) => deleteItem('song', song, song.title);
+  const handleDeleteSong = (song: Song) => deleteItem("song", song, song.title);
 
   return (
     <div
@@ -218,11 +271,14 @@ export function SongLibraryView({
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4 mb-5">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-white">Song Library</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-white">
+            Song Library
+          </h1>
           {settings.showHelperText && (
             <p className="text-sm text-slate-400 mt-0.5">
-              {filteredSongs.length} of {workspaceSongs.length} ChordPro songs • Drag &amp;
-              drop <code>.cho</code> / <code>.pro</code> / <code>.txt</code> to import
+              {filteredSongs.length} of {workspaceSongs.length} ChordPro songs •
+              Drag &amp; drop <code>.cho</code> / <code>.pro</code> /{" "}
+              <code>.txt</code> to import
             </p>
           )}
         </div>
@@ -236,7 +292,7 @@ export function SongLibraryView({
             className="hidden"
             onChange={(e) => {
               void handleImportFiles(e.target.files);
-              e.target.value = '';
+              e.target.value = "";
             }}
           />
           <button
@@ -291,8 +347,8 @@ export function SongLibraryView({
             onChange={(e) => setQuery(e.target.value)}
             placeholder={
               settings.showHelperText
-                ? 'Search title, artist, lyrics, or tags...'
-                : 'Search...'
+                ? "Search title, artist, lyrics, or tags..."
+                : "Search..."
             }
             className="w-full rounded-xl border border-white/10 bg-[#121722] pl-10 pr-4 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-amber-400/60 focus:outline-none"
           />
@@ -326,11 +382,11 @@ export function SongLibraryView({
       {settings.showSongTags && availableTags.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 mb-6">
           <button
-            onClick={() => setTagFilter('all')}
+            onClick={() => setTagFilter("all")}
             className={`rounded-full px-3 py-1 text-xs font-medium transition-colors cursor-pointer ${
-              tagFilter === 'all'
-                ? 'bg-amber-500 text-slate-950'
-                : 'bg-white/6 text-slate-300 hover:bg-white/10'
+              tagFilter === "all"
+                ? "bg-amber-500 text-slate-950"
+                : "bg-white/6 text-slate-300 hover:bg-white/10"
             }`}
           >
             All Tags
@@ -338,11 +394,11 @@ export function SongLibraryView({
           {availableTags.map((tag) => (
             <button
               key={tag}
-              onClick={() => setTagFilter(tagFilter === tag ? 'all' : tag)}
+              onClick={() => setTagFilter(tagFilter === tag ? "all" : tag)}
               className={`rounded-full px-3 py-1 text-xs font-medium transition-colors cursor-pointer ${
                 tagFilter === tag
-                  ? 'bg-amber-500 text-slate-950'
-                  : 'bg-white/6 text-slate-300 hover:bg-white/10'
+                  ? "bg-amber-500 text-slate-950"
+                  : "bg-white/6 text-slate-300 hover:bg-white/10"
               }`}
             >
               #{tag}
@@ -372,25 +428,28 @@ export function SongLibraryView({
       ) : (
         <div
           className={`grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 ${
-            settings.compactCards ? 'gap-2.5' : 'gap-4'
+            settings.compactCards ? "gap-2.5" : "gap-4"
           }`}
         >
           {filteredSongs.map((song) => {
             const band = song.bandId ? bandMap.get(song.bandId) : undefined;
             const showMetaRow =
               song.capo > 0 ||
-              (settings.showTempoAndTimeSig && (song.tempo || song.timeSignature)) ||
+              (settings.showTempoAndTimeSig &&
+                (song.tempo || song.timeSignature)) ||
               settings.showDurations;
 
             return (
               <div
                 key={song.id}
                 className={`group flex flex-col rounded-2xl border border-white/10 bg-[#121722] hover:border-amber-400/40 transition-all ${
-                  settings.compactCards ? 'p-3.5' : 'p-5'
+                  settings.compactCards ? "p-3.5" : "p-5"
                 }`}
               >
                 <button
-                  onClick={() => navigate({ view: 'song-edit', songId: song.id })}
+                  onClick={() =>
+                    navigate({ view: "song-edit", songId: song.id })
+                  }
                   className="text-left flex-1 cursor-pointer"
                 >
                   <div className="flex items-start justify-between gap-2">
@@ -399,18 +458,22 @@ export function SongLibraryView({
                         {song.title}
                       </h3>
                       {settings.showArtistNames && song.artist && (
-                        <p className="text-xs text-slate-400 truncate mt-0.5">{song.artist}</p>
+                        <p className="text-xs text-slate-400 truncate mt-0.5">
+                          {song.artist}
+                        </p>
                       )}
                     </div>
                     <span className="shrink-0 rounded-lg bg-amber-500/15 border border-amber-400/25 px-2.5 py-1 font-mono text-xs font-bold text-amber-300">
-                      {song.key || '—'}
+                      {song.key || "—"}
                     </span>
                   </div>
 
                   {showMetaRow && (
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400 mt-2.5">
                       {song.capo > 0 && (
-                        <span className="text-sky-300 font-medium">Capo {song.capo}</span>
+                        <span className="text-sky-300 font-medium">
+                          Capo {song.capo}
+                        </span>
                       )}
                       {settings.showTempoAndTimeSig && song.tempo && (
                         <span>{song.tempo} BPM</span>
@@ -427,33 +490,39 @@ export function SongLibraryView({
                     </div>
                   )}
 
-                  {settings.showSongTags && song.tags.length > 0 && !settings.compactCards && (
-                    <div className="flex flex-wrap gap-1.5 mt-3">
-                      {song.tags.slice(0, 4).map((tag) => (
-                        <span
-                          key={tag}
-                          className="rounded-md bg-white/5 px-2 py-0.5 text-[11px] text-slate-400"
-                        >
-                          #{tag}
-                        </span>
-                      ))}
-                    </div>
-                  )}
+                  {settings.showSongTags &&
+                    song.tags.length > 0 &&
+                    !settings.compactCards && (
+                      <div className="flex flex-wrap gap-1.5 mt-3">
+                        {song.tags.slice(0, 4).map((tag) => (
+                          <span
+                            key={tag}
+                            className="rounded-md bg-white/5 px-2 py-0.5 text-[11px] text-slate-400"
+                          >
+                            #{tag}
+                          </span>
+                        ))}
+                      </div>
+                    )}
 
-                  {settings.showWorkspaceSwitcher && band && !settings.compactCards && (
-                    <div className="text-[11px] text-slate-500 mt-2.5 truncate">
-                      {band.name}
-                    </div>
-                  )}
+                  {settings.showWorkspaceSwitcher &&
+                    band &&
+                    !settings.compactCards && (
+                      <div className="text-[11px] text-slate-500 mt-2.5 truncate">
+                        {band.name}
+                      </div>
+                    )}
                 </button>
 
                 <div
                   className={`${
-                    settings.compactCards ? 'mt-2.5 pt-2' : 'mt-4 pt-3'
+                    settings.compactCards ? "mt-2.5 pt-2" : "mt-4 pt-3"
                   } border-t border-white/8 flex items-center justify-between gap-2`}
                 >
                   <button
-                    onClick={() => navigate({ view: 'stage-song', songId: song.id })}
+                    onClick={() =>
+                      navigate({ view: "stage-song", songId: song.id })
+                    }
                     className="flex items-center gap-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500 hover:text-slate-950 text-amber-300 px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer"
                   >
                     <Play className="h-3.5 w-3.5 fill-current" />
@@ -470,7 +539,7 @@ export function SongLibraryView({
                     <button
                       onClick={async () => {
                         await duplicateSong(song.id);
-                        notify(`Duplicated "${song.title}".`, 'success');
+                        notify(`Duplicated "${song.title}".`, "success");
                       }}
                       className="rounded-lg p-1.5 text-slate-400 hover:bg-white/8 hover:text-white cursor-pointer"
                       title="Duplicate song"
@@ -492,30 +561,32 @@ export function SongLibraryView({
         </div>
       )}
 
-      {lyricsModalOpen && (
-        <LyricsFetcherModal
-          mode="create"
-          showHelperText={settings.showHelperText}
-          lyricsProxyUrl={settings.lyricsProxyUrl}
-          onApply={handleCreateFromFetchedLyrics}
-          onSwitchToBatch={() => {
-            setLyricsModalOpen(false);
-            setBatchModalOpen(true);
-          }}
-          onClose={() => setLyricsModalOpen(false)}
-          notify={notify}
-        />
-      )}
+      <Suspense fallback={null}>
+        {lyricsModalOpen && (
+          <LyricsFetcherModal
+            mode="create"
+            showHelperText={settings.showHelperText}
+            lyricsProxyUrl={settings.lyricsProxyUrl}
+            onApply={handleCreateFromFetchedLyrics}
+            onSwitchToBatch={() => {
+              setLyricsModalOpen(false);
+              setBatchModalOpen(true);
+            }}
+            onClose={() => setLyricsModalOpen(false)}
+            notify={notify}
+          />
+        )}
 
-      {batchModalOpen && (
-        <BatchLyricsModal
-          existingSongs={songs}
-          settings={settings}
-          onClose={() => setBatchModalOpen(false)}
-          navigate={navigate}
-          notify={notify}
-        />
-      )}
+        {batchModalOpen && (
+          <BatchLyricsModal
+            existingSongs={songs}
+            settings={settings}
+            onClose={() => setBatchModalOpen(false)}
+            navigate={navigate}
+            notify={notify}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }

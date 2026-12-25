@@ -21,6 +21,8 @@ export function decodeHtmlEntities(input: string): string;
 export function stripHtmlTags(input: string): string;
 export function stripGreekCapitalAccents(input: string): string;
 export function isAllowedGreekLyricsUrl(rawUrl: string): URL | null;
+export function resolveAllowedCorsOrigin(originHeader?: string): string | null;
+export function clearLyricsProxyCache(): void;
 export function detectAntiBotChallenge(status: number, html: string): boolean;
 export function parseStixoiSearchHtml(html: string): ProxySearchItem[];
 export function parseStixoiSongHtml(
@@ -34,7 +36,7 @@ export function parseGreekLyricsSongHtml(
 ): ProxySongDetail;
 
 export function handleLyricsProxyRequest(
-  req: { method?: string; url?: string },
+  req: { method?: string; url?: string; headers?: { origin?: string } },
   res: {
     statusCode: number;
     setHeader(name: string, value: string): void;

@@ -35,6 +35,12 @@ const EDGE_TOLERANCE_PX = 20;
 const DROP_TOP_OFFSET_PX = 22;
 const SMOOTH_SCROLL_SETTLE_MS = 650;
 
+function quantizeProgress(raw: number): number {
+  const clamped = Math.max(0, Math.min(1, raw));
+  if (clamped === 0 || clamped === 1) return clamped;
+  return Math.round(clamped * 200) / 200;
+}
+
 export function scrollRate(distance: number, durationSec: number) {
   return distance / ((durationSec > 0 ? durationSec : 180) * 0.85);
 }
@@ -77,19 +83,29 @@ export function useAutoScroll({
     return el.scrollTop;
   }, []);
 
+  const updateScrollIndicators = useCallback(
+    (top: number, maxScroll: number) => {
+      const nextProgress =
+        maxScroll > 0 ? quantizeProgress(top / maxScroll) : 0;
+      const nextReachedEnd =
+        maxScroll > EDGE_TOLERANCE_PX && top >= maxScroll - EDGE_TOLERANCE_PX;
+      setProgress((prev) => (prev === nextProgress ? prev : nextProgress));
+      setReachedEnd((prev) =>
+        prev === nextReachedEnd ? prev : nextReachedEnd,
+      );
+    },
+    [],
+  );
+
   const syncScrollMetrics = useCallback(
     (overrideTop?: number) => {
       const el = containerRef.current;
       if (!el) return;
       const top = overrideTop ?? el.scrollTop;
       const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
-      setProgress(maxScroll > 0 ? Math.min(1, top / maxScroll) : 0);
-      // Show bottom banner ONLY when the song has scrollable overflow AND user reached the end
-      setReachedEnd(
-        maxScroll > EDGE_TOLERANCE_PX && top >= maxScroll - EDGE_TOLERANCE_PX,
-      );
+      updateScrollIndicators(top, maxScroll);
     },
-    [containerRef],
+    [containerRef, updateScrollIndicators],
   );
 
   const scrollToTarget = useCallback(
@@ -316,18 +332,13 @@ export function useAutoScroll({
 
       if (floatPosRef.current >= maxScroll) {
         el.scrollTop = maxScroll;
-        setProgress(1);
-        setReachedEnd(maxScroll > EDGE_TOLERANCE_PX);
+        updateScrollIndicators(maxScroll, maxScroll);
         stop();
         return;
       }
 
       el.scrollTop = floatPosRef.current;
-      setProgress(Math.min(1, floatPosRef.current / maxScroll));
-      setReachedEnd(
-        maxScroll > EDGE_TOLERANCE_PX &&
-          floatPosRef.current >= maxScroll - EDGE_TOLERANCE_PX,
-      );
+      updateScrollIndicators(floatPosRef.current, maxScroll);
       rafRef.current = requestAnimationFrame(step);
     };
 
@@ -338,7 +349,7 @@ export function useAutoScroll({
         rafRef.current = null;
       }
     };
-  }, [isPlaying, containerRef, durationSec, stop]);
+  }, [isPlaying, containerRef, durationSec, stop, updateScrollIndicators]);
 
   const scrollByFraction = useCallback(
     (fraction: number) => {

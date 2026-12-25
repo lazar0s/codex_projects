@@ -1,5 +1,5 @@
 import { useDeleteItem } from "../../components/DeleteProvider";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDownToLine,
   ArrowLeft,
@@ -17,10 +17,13 @@ import {
   Wand2,
 } from "lucide-react";
 import { ChordSheet } from "../../components/ChordSheet";
-import {
-  LyricsFetcherModal,
-  type LyricsApplyPayload,
-} from "../../components/LyricsFetcherModal";
+import type { LyricsApplyPayload } from "../../components/LyricsFetcherModal";
+
+const LyricsFetcherModal = lazy(() =>
+  import("../../components/LyricsFetcherModal").then((m) => ({
+    default: m.LyricsFetcherModal,
+  })),
+);
 import { saveSong, updateSettings } from "../../db/repository";
 import {
   convertChordsOverLyricsToChordPro,
@@ -1050,17 +1053,19 @@ export function SongEditorView({
       </div>
 
       {lyricsModalOpen && (
-        <LyricsFetcherModal
-          mode="editor"
-          initialTitle={title}
-          initialArtist={artist}
-          currentKey={key}
-          showHelperText={settings.showHelperText}
-          lyricsProxyUrl={settings.lyricsProxyUrl}
-          onApply={handleApplyFetchedLyrics}
-          onClose={() => setLyricsModalOpen(false)}
-          notify={notify}
-        />
+        <Suspense fallback={null}>
+          <LyricsFetcherModal
+            mode="editor"
+            initialTitle={title}
+            initialArtist={artist}
+            currentKey={key}
+            showHelperText={settings.showHelperText}
+            lyricsProxyUrl={settings.lyricsProxyUrl}
+            onApply={handleApplyFetchedLyrics}
+            onClose={() => setLyricsModalOpen(false)}
+            notify={notify}
+          />
+        </Suspense>
       )}
     </div>
   );
