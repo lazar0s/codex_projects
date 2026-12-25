@@ -33,6 +33,12 @@ body,
   font-family: var(--font-ui);
 }
 
+html,
+body {
+  overscroll-behavior-y: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
 /* Dynamic surface mapping so custom & light/dark themes apply across every panel */
 .bg-\[\#0b0e14\],
 .bg-\[\#0d111a\] {
@@ -191,9 +197,51 @@ html[data-theme-mode="light"] [class*="bg-white/"] {
   break-inside: avoid;
 }
 
-/* Safe area padding for mobile / tablet notches */
+/* Safe area padding for mobile / tablet notches, rounded corners, and home indicators */
+.pt-safe {
+  padding-top: max(0.625rem, env(safe-area-inset-top));
+}
+
 .pb-safe {
   padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+.px-safe {
+  padding-left: max(0.75rem, env(safe-area-inset-left));
+  padding-right: max(0.75rem, env(safe-area-inset-right));
+}
+
+@media (min-width: 768px) {
+  .px-safe {
+    padding-left: max(1.25rem, env(safe-area-inset-left));
+    padding-right: max(1.25rem, env(safe-area-inset-right));
+  }
+}
+
+.stage-canvas-safe {
+  padding-left: max(1.25rem, env(safe-area-inset-left));
+  padding-right: max(1.25rem, env(safe-area-inset-right));
+}
+
+@media (min-width: 640px) {
+  .stage-canvas-safe {
+    padding-left: max(2rem, env(safe-area-inset-left));
+    padding-right: max(2rem, env(safe-area-inset-right));
+  }
+}
+
+@media (min-width: 768px) {
+  .stage-canvas-safe {
+    padding-left: max(3.5rem, env(safe-area-inset-left));
+    padding-right: max(3.5rem, env(safe-area-inset-right));
+  }
+}
+
+.drawer-safe {
+  padding-top: max(1.25rem, env(safe-area-inset-top));
+  padding-bottom: max(1.25rem, env(safe-area-inset-bottom));
+  padding-right: max(1.25rem, env(safe-area-inset-right));
+  padding-left: 1.25rem;
 }
 
 /* Print stylesheet for clean paper setlists and chord sheets */

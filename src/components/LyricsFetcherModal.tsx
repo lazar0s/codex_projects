@@ -452,7 +452,7 @@ export function LyricsFetcherModal({
 
   return (
     <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 md:p-6 backdrop-blur-sm">
-      <div className="flex h-[90vh] w-full max-w-5xl flex-col rounded-2xl border border-white/12 bg-[#111622] shadow-2xl overflow-hidden">
+      <div className="flex h-[90dvh] w-full max-w-5xl flex-col rounded-2xl border border-white/12 bg-[#111622] shadow-2xl overflow-hidden">
         {/* Modal Header */}
         <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 border-b border-white/10 bg-[#0e131d]">
           <div className="flex items-center gap-3">
@@ -485,8 +485,8 @@ export function LyricsFetcherModal({
                 }`}
                 title={
                   proxyOnline
-                    ? "Local Greek proxy is active for 1-click stixoi.info & greeklyrics.gr fetching"
-                    : 'Run "npm run proxy" (or "npm run dev") for direct 1-click Greek fetch, or use Open in Browser + Smart Paste'
+                    ? "Greek lyrics proxy is active for 1-click stixoi.info & greeklyrics.gr fetching"
+                    : 'Run "npm run proxy" (or deploy on Cloudflare Pages) for direct 1-click Greek fetch, or use Open in Browser + Smart Paste'
                 }
               >
                 {proxyOnline ? (

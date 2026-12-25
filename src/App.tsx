@@ -353,7 +353,7 @@ export default function App() {
     settingsRecord === undefined
   ) {
     return (
-      <div className="flex h-screen items-center justify-center bg-[#0b0e14] text-slate-300">
+      <div className="flex h-dvh items-center justify-center bg-[#0b0e14] text-slate-300">
         <div className="text-center">
           <div className="mx-auto mb-3 h-8 w-8 rounded-full border-2 border-amber-400 border-t-transparent animate-spin" />
           {settings.showHelperText && (
@@ -384,7 +384,7 @@ export default function App() {
       );
     };
     return (
-      <main className="min-h-screen grid place-items-center p-5 bg-[#0b0e14] text-white">
+      <main className="min-h-dvh grid place-items-center p-5 bg-[#0b0e14] text-white">
         <section className="w-full max-w-md rounded-2xl bg-[#151c29] p-6 border border-white/10">
           <p className="text-sm text-amber-400">Interrupted performance</p>
           <h1 className="my-3 text-2xl font-bold">{offer.title}</h1>
@@ -569,7 +569,12 @@ export default function App() {
             )}
 
             {route.view === "settings" && (
-              <SettingsView settings={settings} notify={notify} />
+              <SettingsView
+                settings={settings}
+                songs={songs}
+                setlists={setlists}
+                notify={notify}
+              />
             )}
           </Suspense>
         </Layout>

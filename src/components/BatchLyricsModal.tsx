@@ -497,7 +497,7 @@ export function BatchLyricsModal({
 
   return (
     <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 md:p-6 backdrop-blur-sm">
-      <div className="flex h-[92vh] w-full max-w-6xl flex-col rounded-2xl border border-white/12 bg-[#111622] shadow-2xl overflow-hidden">
+      <div className="flex h-[92dvh] w-full max-w-6xl flex-col rounded-2xl border border-white/12 bg-[#111622] shadow-2xl overflow-hidden">
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 border-b border-white/10 bg-[#0e131d]">
           <div className="flex items-center gap-3">

@@ -45,6 +45,7 @@ import {
 import { ChordSheet } from "../../components/ChordSheet";
 import { FootswitchSettingsPanel } from "../../components/FootswitchSettingsPanel";
 import { useAutoScroll } from "../../hooks/useAutoScroll";
+import { useDisplayState } from "../../hooks/useDisplayState";
 import {
   useStageControls,
   type PedalDiagnosticEvent,
@@ -54,10 +55,8 @@ import { saveGigOverride, updateSettings } from "../../db/repository";
 import { computeCapoState } from "../../lib/chordpro/musicTheory";
 import { PEDAL_PROFILES } from "../../lib/footswitch";
 import {
-  enterStageFullscreen,
   exitStageFullscreen,
-  isFullscreenActive,
-  isFullscreenSupported,
+  shouldShowManualFullscreenToggle,
   toggleStageFullscreen,
 } from "../../lib/fullscreen";
 import type {
@@ -136,13 +135,17 @@ export function StageView({
   const [lastPedalDiag, setLastPedalDiag] =
     useState<PedalDiagnosticEvent | null>(null);
   const [stageCueBanner, setStageCueBanner] = useState<string | null>(null);
-  const [fullscreenOn, setFullscreenOn] = useState(() => isFullscreenActive());
+  const displayState = useDisplayState();
+  const fullscreenOn = displayState.isFullscreen;
+  const showManualFullscreenButton =
+    shouldShowManualFullscreenToggle(displayState);
 
   const stageRootRef = useRef<HTMLDivElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const edgeArmedRef = useRef<"next" | "prev" | null>(null);
   const edgeArmedTimerRef = useRef<number | null>(null);
   const cueTimerRef = useRef<number | null>(null);
+  const lastPedalSavedMsRef = useRef(0);
 
   // Touch double-tap detection for exiting Stage Mode
   const tapStartRef = useRef<{ x: number; y: number; time: number } | null>(
@@ -159,18 +162,6 @@ export function StageView({
   const [liveCapo, setLiveCapo] = useState(
     restored?.capo ?? currentItem?.capoOverride ?? currentSong?.capo ?? 0,
   );
-
-  // Request fullscreen as a fallback if entered via direct URL, and track fullscreen state
-  useEffect(() => {
-    enterStageFullscreen();
-    const syncFs = () => setFullscreenOn(isFullscreenActive());
-    document.addEventListener("fullscreenchange", syncFs);
-    document.addEventListener("webkitfullscreenchange", syncFs);
-    return () => {
-      document.removeEventListener("fullscreenchange", syncFs);
-      document.removeEventListener("webkitfullscreenchange", syncFs);
-    };
-  }, []);
 
   const flashStageCue = useCallback(
     (message: string, durationMs = 1500) => {
@@ -482,6 +473,14 @@ export function StageView({
       if (diag.triggerType === "wake-chord") {
         flashStageCue("Footswitch Awake & Ready", 1500);
       }
+      const nowMs = Date.now();
+      if (nowMs - lastPedalSavedMsRef.current >= 60_000) {
+        lastPedalSavedMsRef.current = nowMs;
+        void updateSettings({
+          lastPedalVerifiedAt: new Date(nowMs).toISOString(),
+          lastPedalVerifiedProfile: `${diag.modeLabel} (${diag.rawKey})`,
+        }).catch(() => {});
+      }
     },
     [flashStageCue],
   );
@@ -577,7 +576,7 @@ export function StageView({
 
   if (!currentSong) {
     return (
-      <div className="flex h-screen flex-col items-center justify-center bg-black text-white p-6">
+      <div className="flex h-dvh flex-col items-center justify-center bg-black text-white p-6">
         <p className="text-slate-400 mb-4">
           {queue.length
             ? "Select a song from this setlist to continue."
@@ -647,8 +646,8 @@ export function StageView({
       <div
         data-no-stage-exit="true"
         onDoubleClick={(e) => e.stopPropagation()}
-        className={`flex flex-wrap items-center justify-between gap-2 px-3 md:px-5 py-2.5 backdrop-blur shrink-0 ${
-          isBottom ? "border-t pb-safe" : "border-b"
+        className={`flex flex-wrap items-center justify-between gap-2 px-safe py-2.5 backdrop-blur shrink-0 ${
+          isBottom ? "border-t pb-safe" : "border-b pt-safe"
         } ${hudBgClass}`}
       >
         {/* Left: Exit + Song Info */}
@@ -853,7 +852,7 @@ export function StageView({
             </button>
           )}
 
-          {isFullscreenSupported() && (
+          {showManualFullscreenButton && (
             <button
               onClick={(e) => {
                 e.currentTarget.blur();
@@ -918,7 +917,7 @@ export function StageView({
         onDoubleClick={handleCanvasDoubleClick}
         onTouchStart={handleCanvasTouchStart}
         onTouchEnd={handleCanvasTouchEnd}
-        className="flex-1 overflow-y-auto px-5 sm:px-8 md:px-14 py-8"
+        className="flex-1 overflow-y-auto overscroll-y-contain stage-canvas-safe py-8"
       >
         <div className="mx-auto max-w-5xl pb-24">
           {/* Gig Stage Note Banner */}
@@ -1052,7 +1051,7 @@ export function StageView({
             e.currentTarget.blur();
             setHudVisible(true);
           }}
-          className="fixed bottom-4 right-4 z-50 flex h-10 w-10 items-center justify-center rounded-full bg-amber-500/30 border border-amber-400/40 text-amber-300 backdrop-blur cursor-pointer"
+          className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] right-[max(1rem,env(safe-area-inset-right))] z-50 flex h-10 w-10 items-center justify-center rounded-full bg-amber-500/30 border border-amber-400/40 text-amber-300 backdrop-blur cursor-pointer"
           title="Show stage banner (H)"
         >
           <Settings2 className="h-4 w-4" />
@@ -1068,7 +1067,7 @@ export function StageView({
           onClick={() => setSettingsOpen(false)}
         >
           <div
-            className="w-full max-w-md h-full overflow-y-auto border-l border-white/12 bg-[#111622] text-slate-100 p-5 shadow-2xl"
+            className="w-full max-w-md h-full overflow-y-auto overscroll-y-contain border-l border-white/12 bg-[#111622] text-slate-100 drawer-safe shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between mb-5">
@@ -1435,7 +1434,7 @@ export function StageView({
           onClick={() => setQueueOpen(false)}
         >
           <div
-            className="w-full max-w-sm h-full overflow-y-auto border-l border-white/12 bg-[#111622] text-slate-100 p-5 shadow-2xl"
+            className="w-full max-w-sm h-full overflow-y-auto overscroll-y-contain border-l border-white/12 bg-[#111622] text-slate-100 drawer-safe shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between mb-4">

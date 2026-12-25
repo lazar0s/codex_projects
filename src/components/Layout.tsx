@@ -90,7 +90,7 @@ export function Layout({
   ];
 
   return (
-    <div className="flex h-full min-h-screen bg-[#0b0e14] text-slate-100">
+    <div className="flex h-full min-h-dvh bg-[#0b0e14] text-slate-100">
       {/* Desktop Sidebar */}
       <aside className="no-print hidden md:flex md:w-64 md:flex-col border-r border-white/8 bg-[#0e131d]">
         <div className="flex items-center gap-3 px-5 py-5 border-b border-white/8">
@@ -210,7 +210,7 @@ export function Layout({
       {/* Main Content Area */}
       <div className="flex flex-1 flex-col min-w-0 overflow-hidden">
         {/* Mobile Top Bar */}
-        <header className="no-print md:hidden flex items-center justify-between gap-3 px-4 py-3 border-b border-white/8 bg-[#0e131d]">
+        <header className="no-print md:hidden flex items-center justify-between gap-3 px-safe pt-safe pb-3 border-b border-white/8 bg-[#0e131d]">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 border border-amber-400/30">
               <Music2 className="h-4 w-4 text-amber-400" />
@@ -271,7 +271,7 @@ export function Layout({
         <main className="flex-1 overflow-y-auto pb-20 md:pb-0">{children}</main>
 
         {/* Mobile Bottom Navigation */}
-        <nav className="no-print md:hidden fixed bottom-0 left-0 right-0 z-30 flex items-center justify-around border-t border-white/10 bg-[#0e131d]/95 backdrop-blur pb-safe pt-2">
+        <nav className="no-print md:hidden fixed bottom-0 left-0 right-0 z-30 flex items-center justify-around border-t border-white/10 bg-[#0e131d]/95 backdrop-blur px-safe pb-safe pt-2">
           {navItems.map((item) => {
             const Icon = item.icon;
             return (

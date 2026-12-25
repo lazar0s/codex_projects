@@ -1,12 +1,12 @@
-import { createContext, useContext, useState, type ReactNode } from 'react';
+import { createContext, useContext, useState, type ReactNode } from "react";
 import {
   referencedBy,
   restoreDeleted,
   softDeleteSong,
   softDeleteSetlist,
   softDeleteBand,
-} from '../db/repository';
-import type { EntityType } from '../types/models';
+} from "../db/repository";
+import type { EntityType } from "../types/models";
 
 type Remove = (
   type: EntityType,
@@ -23,7 +23,7 @@ export function DeleteProvider({
 }: {
   children: ReactNode;
   confirm: boolean;
-  report: (text: string, tone: 'error') => void;
+  report: (text: string, tone: "error") => void;
 }) {
   const [last, setLast] = useState<{
     type: EntityType;
@@ -33,21 +33,24 @@ export function DeleteProvider({
   }>();
   const remove: Remove = async (type, item, label) => {
     try {
-      const lists = type === 'song' ? await referencedBy(item.id) : [];
-      const impact = lists.length ? ' Used in ' + lists.join(', ') + '.' : '';
-      if (confirm && !window.confirm('Delete “' + label + '”?' + impact)) return false;
-      await { song: softDeleteSong, band: softDeleteBand, setlist: softDeleteSetlist }[type](
-        item.id,
-      );
+      const lists = type === "song" ? await referencedBy(item.id) : [];
+      const impact = lists.length ? " Used in " + lists.join(", ") + "." : "";
+      if (confirm && !window.confirm("Delete “" + label + "”?" + impact))
+        return false;
+      await {
+        song: softDeleteSong,
+        band: softDeleteBand,
+        setlist: softDeleteSetlist,
+      }[type](item.id);
       setLast({
         type,
         id: item.id,
         version: item.version + 1,
-        message: 'Deleted “' + label + '”.' + impact,
+        message: "Deleted “" + label + "”." + impact,
       });
       return true;
     } catch {
-      report('Delete failed. Check local storage and try again.', 'error');
+      report("Delete failed. Check local storage and try again.", "error");
       return false;
     }
   };
@@ -57,7 +60,7 @@ export function DeleteProvider({
       {last && (
         <div
           role="status"
-          className="fixed z-[80] left-4 right-4 bottom-20 mx-auto flex max-w-lg items-center gap-4 rounded-xl border border-white/15 bg-slate-900 p-4 text-sm text-white shadow-xl"
+          className="fixed z-[80] left-4 right-4 bottom-[calc(5rem+env(safe-area-inset-bottom))] mx-auto flex max-w-lg items-center gap-4 rounded-xl border border-white/15 bg-slate-900 p-4 text-sm text-white shadow-xl"
         >
           <span className="flex-1 max-h-24 overflow-auto">{last.message}</span>
           <button
@@ -67,7 +70,10 @@ export function DeleteProvider({
                 await restoreDeleted(last.type, last.id, last.version);
                 setLast(undefined);
               } catch {
-                report('Could not undo this deletion. The item may have changed.', 'error');
+                report(
+                  "Could not undo this deletion. The item may have changed.",
+                  "error",
+                );
               }
             }}
           >

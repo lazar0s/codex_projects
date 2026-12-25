@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState } from "react";
 import {
   Bluetooth,
   Check,
@@ -10,11 +10,12 @@ import {
   SlidersHorizontal,
   Sparkles,
   Type,
-} from 'lucide-react';
-import { ChordSheet } from '../../components/ChordSheet';
-import { FootswitchSettingsPanel } from '../../components/FootswitchSettingsPanel';
-import { updateSettings } from '../../db/repository';
-import { THEME_PRESETS, type ThemePresetDefinition } from '../../lib/theme';
+} from "lucide-react";
+import { ChordSheet } from "../../components/ChordSheet";
+import { FootswitchSettingsPanel } from "../../components/FootswitchSettingsPanel";
+import { StageReadinessCard } from "../../components/StageReadinessCard";
+import { updateSettings } from "../../db/repository";
+import { THEME_PRESETS, type ThemePresetDefinition } from "../../lib/theme";
 import {
   DEFAULT_SETTINGS,
   type AppSettings,
@@ -22,17 +23,22 @@ import {
   type DropMarkerStyle,
   type SaveNavigationBehavior,
   type SectionSpacing,
+  type Setlist,
   type SheetFontId,
+  type Song,
   type StageTheme,
   type UiFontId,
-} from '../../types/models';
+} from "../../types/models";
 
 interface SettingsViewProps {
   settings: AppSettings;
-  notify: (text: string, tone?: 'success' | 'info' | 'error') => void;
+  songs?: Song[];
+  setlists?: Setlist[];
+  notify: (text: string, tone?: "success" | "info" | "error") => void;
 }
 
-type SettingsTab = 'declutter' | 'song-parts' | 'themes' | 'typography' | 'footswitch';
+type SettingsTab =
+  "declutter" | "song-parts" | "themes" | "typography" | "footswitch";
 
 const PREVIEW_SAMPLE_CHORDPRO = `{comment: Μουσική: Βασίλης Τσιτσάνης • Στίχοι: Αλέκος Γκούβερης}
 
@@ -61,7 +67,13 @@ interface ToggleRowProps {
   onChange: (next: boolean) => void;
 }
 
-function ToggleRow({ label, description, showHelperText, checked, onChange }: ToggleRowProps) {
+function ToggleRow({
+  label,
+  description,
+  showHelperText,
+  checked,
+  onChange,
+}: ToggleRowProps) {
   return (
     <button
       type="button"
@@ -76,12 +88,12 @@ function ToggleRow({ label, description, showHelperText, checked, onChange }: To
       </div>
       <span
         className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
-          checked ? 'bg-amber-500' : 'bg-slate-600/50'
+          checked ? "bg-amber-500" : "bg-slate-600/50"
         }`}
       >
         <span
           className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
-            checked ? 'translate-x-6' : 'translate-x-1'
+            checked ? "translate-x-6" : "translate-x-1"
           }`}
         />
       </span>
@@ -104,7 +116,7 @@ function ColorField({ label, value, onChange }: ColorFieldProps) {
         <input
           type="text"
           value={draft ?? value}
-          aria-label={label + ' hex color'}
+          aria-label={label + " hex color"}
           onBlur={() => setDraft(null)}
           onChange={(e) => {
             const v = e.target.value;
@@ -115,7 +127,7 @@ function ColorField({ label, value, onChange }: ColorFieldProps) {
         />
         <input
           type="color"
-          value={/^#[0-9a-fA-F]{6}$/.test(value) ? value : '#f59e0b'}
+          value={/^#[0-9a-fA-F]{6}$/.test(value) ? value : "#f59e0b"}
           onChange={(e) => onChange(e.target.value)}
           className="h-7 w-8 cursor-pointer rounded border-0 bg-transparent p-0"
         />
@@ -124,11 +136,18 @@ function ColorField({ label, value, onChange }: ColorFieldProps) {
   );
 }
 
-export function SettingsView({ settings, notify }: SettingsViewProps) {
-  const [tab, setTab] = useState<SettingsTab>('declutter');
+export function SettingsView({
+  settings,
+  songs = [],
+  setlists = [],
+  notify,
+}: SettingsViewProps) {
+  const [tab, setTab] = useState<SettingsTab>("declutter");
 
-  const patch = (next: Partial<Omit<AppSettings, 'id'>>) => {
-    void updateSettings(next).catch(() => notify('Unable to save settings.', 'error'));
+  const patch = (next: Partial<Omit<AppSettings, "id">>) => {
+    void updateSettings(next).catch(() =>
+      notify("Unable to save settings.", "error"),
+    );
   };
 
   const applyPreset = (preset: ThemePresetDefinition) => {
@@ -162,7 +181,7 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
       showUpNextCard: false,
       showStageProgressBar: false,
       showPedalHudFeedback: false,
-      dropMarkerStyle: 'hidden',
+      dropMarkerStyle: "hidden",
     });
   };
 
@@ -187,16 +206,32 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
       showUpNextCard: true,
       showStageProgressBar: true,
       showPedalHudFeedback: true,
-      dropMarkerStyle: 'visible',
+      dropMarkerStyle: "visible",
     });
-    notify('Restored standard UI & song elements.', 'info');
+    notify("Restored standard UI & song elements.", "info");
   };
 
   const handleResetAll = () => {
-    const { id: _id, activeBandFilter, ...rest } = DEFAULT_SETTINGS;
-    void activeBandFilter;
+    const {
+      id: _id,
+      activeBandFilter: _bandFilter,
+      syncEndpoint: _syncEndpoint,
+      lyricsProxyUrl: _lyricsProxyUrl,
+      lastSyncedAt: _lastSyncedAt,
+      lastPersonalBackupAt: _lastBackup,
+      lastPedalVerifiedAt: _lastPedal,
+      lastPedalVerifiedProfile: _lastProfile,
+      ...rest
+    } = DEFAULT_SETTINGS;
+    void _bandFilter;
+    void _syncEndpoint;
+    void _lyricsProxyUrl;
+    void _lastSyncedAt;
+    void _lastBackup;
+    void _lastPedal;
+    void _lastProfile;
     patch(rest);
-    notify('Reset all settings to defaults.', 'info');
+    notify("Reset all settings to defaults.", "info");
   };
 
   const tabs: Array<{
@@ -204,11 +239,11 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
     label: string;
     icon: typeof SlidersHorizontal;
   }> = [
-    { id: 'declutter', label: 'Declutter & Popups', icon: EyeOff },
-    { id: 'song-parts', label: 'Song & Stage Parts', icon: FileMusic },
-    { id: 'themes', label: 'Themes & Colors', icon: Palette },
-    { id: 'typography', label: 'Typography & Layout', icon: Type },
-    { id: 'footswitch', label: 'Footswitch & Pedals', icon: Bluetooth },
+    { id: "declutter", label: "Declutter & Popups", icon: EyeOff },
+    { id: "song-parts", label: "Song & Stage Parts", icon: FileMusic },
+    { id: "themes", label: "Themes & Colors", icon: Palette },
+    { id: "typography", label: "Typography & Layout", icon: Type },
+    { id: "footswitch", label: "Footswitch & Pedals", icon: Bluetooth },
   ];
 
   return (
@@ -216,11 +251,13 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
       {/* Header + Quick Modes */}
       <div className="flex flex-wrap items-start justify-between gap-4 mb-6">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-white">Settings</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-white">
+            Settings
+          </h1>
           {settings.showHelperText && (
             <p className="text-sm text-slate-400 mt-0.5">
-              Customize popups, helper text, visible song elements, themes, colors, and
-              typography.
+              Customize popups, helper text, visible song elements, themes,
+              colors, and typography.
             </p>
           )}
         </div>
@@ -252,6 +289,17 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
         </div>
       </div>
 
+      {/* Pre-Gig Stage Readiness & Tablet Installation Check */}
+      <div className="mb-6">
+        <StageReadinessCard
+          songs={songs}
+          setlists={setlists}
+          settings={settings}
+          notify={notify}
+          onJumpToPedalTest={() => setTab("footswitch")}
+        />
+      </div>
+
       {/* Category Tabs */}
       <div className="flex flex-wrap gap-2 mb-6 border-b border-white/10 pb-3">
         {tabs.map((item) => {
@@ -263,8 +311,8 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
               onClick={() => setTab(item.id)}
               className={`flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition-colors cursor-pointer ${
                 active
-                  ? 'bg-amber-500 text-slate-950'
-                  : 'border border-white/10 bg-[#121722] text-slate-300 hover:bg-white/8'
+                  ? "bg-amber-500 text-slate-950"
+                  : "border border-white/10 bg-[#121722] text-slate-300 hover:bg-white/8"
               }`}
             >
               <Icon className="h-3.5 w-3.5" />
@@ -277,7 +325,7 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
       {/* Main Two-Column Settings + Live Preview */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <div className="lg:col-span-7 space-y-3">
-          {tab === 'declutter' && (
+          {tab === "declutter" && (
             <div className="rounded-2xl border border-white/10 bg-[#121722] p-5 space-y-3">
               <h2 className="text-sm font-bold text-white mb-2">
                 Popups, Explanations &amp; App Chrome
@@ -309,10 +357,13 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
 
               <div className="rounded-xl border border-white/10 bg-[#151c29] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <div className="text-sm font-medium text-white">After Saving a Song</div>
+                  <div className="text-sm font-medium text-white">
+                    After Saving a Song
+                  </div>
                   {settings.showHelperText && (
                     <div className="text-xs text-slate-400 mt-0.5">
-                      Choose when saving returns automatically to the main Song Library.
+                      Choose when saving returns automatically to the main Song
+                      Library.
                     </div>
                   )}
                 </div>
@@ -320,7 +371,8 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
                   value={settings.returnToLibraryOnSave}
                   onChange={(e) =>
                     patch({
-                      returnToLibraryOnSave: e.target.value as SaveNavigationBehavior,
+                      returnToLibraryOnSave: e.target
+                        .value as SaveNavigationBehavior,
                     })
                   }
                   className="rounded-lg border border-white/12 bg-[#121722] px-3 py-1.5 text-xs text-white focus:outline-none"
@@ -365,7 +417,7 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
             </div>
           )}
 
-          {tab === 'song-parts' && (
+          {tab === "song-parts" && (
             <div className="rounded-2xl border border-white/10 bg-[#121722] p-5 space-y-3">
               <h2 className="text-sm font-bold text-white mb-2">
                 Visible Song, Card &amp; Stage Elements
@@ -470,18 +522,21 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
               <div className="rounded-xl border border-white/10 bg-[#151c29] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <div className="text-sm font-medium text-white">
-                    &ldquo;Drop To Here&rdquo; Scroll Markers ({'{drop}'})
+                    &ldquo;Drop To Here&rdquo; Scroll Markers ({"{drop}"})
                   </div>
                   {settings.showHelperText && (
                     <div className="text-xs text-slate-400 mt-0.5">
-                      Bluetooth footswitches snap to custom drop points even when hidden.
+                      Bluetooth footswitches snap to custom drop points even
+                      when hidden.
                     </div>
                   )}
                 </div>
                 <select
                   value={settings.dropMarkerStyle}
                   onChange={(e) =>
-                    patch({ dropMarkerStyle: e.target.value as DropMarkerStyle })
+                    patch({
+                      dropMarkerStyle: e.target.value as DropMarkerStyle,
+                    })
                   }
                   className="rounded-lg border border-white/12 bg-[#121722] px-3 py-1.5 text-xs text-white focus:outline-none"
                 >
@@ -493,10 +548,12 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
             </div>
           )}
 
-          {tab === 'themes' && (
+          {tab === "themes" && (
             <div className="space-y-4">
               <div className="rounded-2xl border border-white/10 bg-[#121722] p-5">
-                <h2 className="text-sm font-bold text-white mb-3">Theme Presets</h2>
+                <h2 className="text-sm font-bold text-white mb-3">
+                  Theme Presets
+                </h2>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                   {THEME_PRESETS.map((preset) => {
                     const active = settings.themePreset === preset.id;
@@ -507,8 +564,8 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
                         onClick={() => applyPreset(preset)}
                         className={`flex flex-col gap-2 rounded-xl border p-3 text-left transition-all cursor-pointer ${
                           active
-                            ? 'border-amber-400 ring-1 ring-amber-400/50 bg-[#151c29]'
-                            : 'border-white/10 bg-[#151c29] hover:border-white/25'
+                            ? "border-amber-400 ring-1 ring-amber-400/50 bg-[#151c29]"
+                            : "border-white/10 bg-[#151c29] hover:border-white/25"
                         }`}
                       >
                         <div className="flex items-center justify-between">
@@ -519,7 +576,9 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
                             />
                             <span
                               className="h-4 w-4 rounded-full border border-black/20"
-                              style={{ backgroundColor: preset.appSurfaceColor }}
+                              style={{
+                                backgroundColor: preset.appSurfaceColor,
+                              }}
                             />
                             <span
                               className="h-4 w-4 rounded-full border border-black/20"
@@ -530,9 +589,13 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
                               style={{ backgroundColor: preset.chordColor }}
                             />
                           </div>
-                          {active && <Check className="h-3.5 w-3.5 text-amber-400" />}
+                          {active && (
+                            <Check className="h-3.5 w-3.5 text-amber-400" />
+                          )}
                         </div>
-                        <span className="text-xs font-semibold text-white">{preset.name}</span>
+                        <span className="text-xs font-semibold text-white">
+                          {preset.name}
+                        </span>
                       </button>
                     );
                   })}
@@ -541,8 +604,10 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
 
               <div className="rounded-2xl border border-white/10 bg-[#121722] p-5 space-y-2.5">
                 <div className="flex items-center justify-between mb-1">
-                  <h2 className="text-sm font-bold text-white">Custom Palette</h2>
-                  {settings.themePreset === 'custom' && (
+                  <h2 className="text-sm font-bold text-white">
+                    Custom Palette
+                  </h2>
+                  {settings.themePreset === "custom" && (
                     <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-300">
                       Custom Active
                     </span>
@@ -553,22 +618,30 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
                   <ColorField
                     label="App Background"
                     value={settings.appBgColor}
-                    onChange={(hex) => patch({ appBgColor: hex, themePreset: 'custom' })}
+                    onChange={(hex) =>
+                      patch({ appBgColor: hex, themePreset: "custom" })
+                    }
                   />
                   <ColorField
                     label="Cards & Panels"
                     value={settings.appSurfaceColor}
-                    onChange={(hex) => patch({ appSurfaceColor: hex, themePreset: 'custom' })}
+                    onChange={(hex) =>
+                      patch({ appSurfaceColor: hex, themePreset: "custom" })
+                    }
                   />
                   <ColorField
                     label="Primary Text"
                     value={settings.appTextColor}
-                    onChange={(hex) => patch({ appTextColor: hex, themePreset: 'custom' })}
+                    onChange={(hex) =>
+                      patch({ appTextColor: hex, themePreset: "custom" })
+                    }
                   />
                   <ColorField
                     label="Accent & Buttons"
                     value={settings.accentColor}
-                    onChange={(hex) => patch({ accentColor: hex, themePreset: 'custom' })}
+                    onChange={(hex) =>
+                      patch({ accentColor: hex, themePreset: "custom" })
+                    }
                   />
                   <ColorField
                     label="Chord Symbols"
@@ -589,13 +662,16 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
                     </div>
                     {settings.showHelperText && (
                       <div className="text-[11px] text-slate-400">
-                        Use pure black on stage or match your custom app palette.
+                        Use pure black on stage or match your custom app
+                        palette.
                       </div>
                     )}
                   </div>
                   <select
                     value={settings.stageTheme}
-                    onChange={(e) => patch({ stageTheme: e.target.value as StageTheme })}
+                    onChange={(e) =>
+                      patch({ stageTheme: e.target.value as StageTheme })
+                    }
                     className="rounded-lg border border-white/12 bg-[#151c29] px-3 py-1.5 text-xs text-white focus:outline-none"
                   >
                     <option value="oled">Pure OLED Black</option>
@@ -608,7 +684,7 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
             </div>
           )}
 
-          {tab === 'typography' && (
+          {tab === "typography" && (
             <div className="rounded-2xl border border-white/10 bg-[#121722] p-5 space-y-4">
               <h2 className="text-sm font-bold text-white">
                 Fonts, Sizing, Spacing &amp; Corners
@@ -621,7 +697,9 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
                   </label>
                   <select
                     value={settings.uiFontFamily}
-                    onChange={(e) => patch({ uiFontFamily: e.target.value as UiFontId })}
+                    onChange={(e) =>
+                      patch({ uiFontFamily: e.target.value as UiFontId })
+                    }
                     className="w-full rounded-xl border border-white/10 bg-[#151c29] px-3 py-2 text-xs text-white focus:outline-none"
                   >
                     <option value="system">System Sans</option>
@@ -654,7 +732,9 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
                   </label>
                   <select
                     value={settings.chordFontFamily}
-                    onChange={(e) => patch({ chordFontFamily: e.target.value as SheetFontId })}
+                    onChange={(e) =>
+                      patch({ chordFontFamily: e.target.value as SheetFontId })
+                    }
                     className="w-full rounded-xl border border-white/10 bg-[#151c29] px-3 py-2 text-xs text-white focus:outline-none"
                   >
                     <option value="mono">Monospace (Default)</option>
@@ -674,7 +754,8 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
                     value={settings.lyricsFontWeight}
                     onChange={(e) =>
                       patch({
-                        lyricsFontWeight: Number(e.target.value) as 400 | 500 | 700,
+                        lyricsFontWeight: Number(e.target.value) as
+                          400 | 500 | 700,
                       })
                     }
                     className="w-full rounded-xl border border-white/10 bg-[#151c29] px-3 py-2 text-xs text-white focus:outline-none"
@@ -693,7 +774,8 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
                     value={settings.chordFontWeight}
                     onChange={(e) =>
                       patch({
-                        chordFontWeight: Number(e.target.value) as 400 | 600 | 700,
+                        chordFontWeight: Number(e.target.value) as
+                          400 | 600 | 700,
                       })
                     }
                     className="w-full rounded-xl border border-white/10 bg-[#151c29] px-3 py-2 text-xs text-white focus:outline-none"
@@ -710,7 +792,9 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
                   </label>
                   <select
                     value={settings.cornerStyle}
-                    onChange={(e) => patch({ cornerStyle: e.target.value as CornerStyle })}
+                    onChange={(e) =>
+                      patch({ cornerStyle: e.target.value as CornerStyle })
+                    }
                     className="w-full rounded-xl border border-white/10 bg-[#151c29] px-3 py-2 text-xs text-white focus:outline-none"
                   >
                     <option value="sharp">Sharp Studio</option>
@@ -724,7 +808,9 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
                 <div className="rounded-xl border border-white/10 bg-[#151c29] p-3.5">
                   <div className="flex justify-between text-xs mb-1.5">
-                    <span className="text-slate-300 font-medium">App UI Scale</span>
+                    <span className="text-slate-300 font-medium">
+                      App UI Scale
+                    </span>
                     <span className="font-mono text-amber-300">
                       {settings.uiBaseFontSize}px
                     </span>
@@ -735,14 +821,18 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
                     max={18}
                     step={1}
                     value={settings.uiBaseFontSize}
-                    onChange={(e) => patch({ uiBaseFontSize: parseInt(e.target.value, 10) })}
+                    onChange={(e) =>
+                      patch({ uiBaseFontSize: parseInt(e.target.value, 10) })
+                    }
                     className="w-full accent-amber-500"
                   />
                 </div>
 
                 <div className="rounded-xl border border-white/10 bg-[#151c29] p-3.5">
                   <div className="flex justify-between text-xs mb-1.5">
-                    <span className="text-slate-300 font-medium">Editor Source Size</span>
+                    <span className="text-slate-300 font-medium">
+                      Editor Source Size
+                    </span>
                     <span className="font-mono text-amber-300">
                       {settings.editorFontSize}px
                     </span>
@@ -753,14 +843,18 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
                     max={24}
                     step={1}
                     value={settings.editorFontSize}
-                    onChange={(e) => patch({ editorFontSize: parseInt(e.target.value, 10) })}
+                    onChange={(e) =>
+                      patch({ editorFontSize: parseInt(e.target.value, 10) })
+                    }
                     className="w-full accent-amber-500"
                   />
                 </div>
 
                 <div className="rounded-xl border border-white/10 bg-[#151c29] p-3.5">
                   <div className="flex justify-between text-xs mb-1.5">
-                    <span className="text-slate-300 font-medium">Preview Sheet Size</span>
+                    <span className="text-slate-300 font-medium">
+                      Preview Sheet Size
+                    </span>
                     <span className="font-mono text-amber-300">
                       {settings.previewFontSize}px
                     </span>
@@ -771,15 +865,21 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
                     max={28}
                     step={1}
                     value={settings.previewFontSize}
-                    onChange={(e) => patch({ previewFontSize: parseInt(e.target.value, 10) })}
+                    onChange={(e) =>
+                      patch({ previewFontSize: parseInt(e.target.value, 10) })
+                    }
                     className="w-full accent-amber-500"
                   />
                 </div>
 
                 <div className="rounded-xl border border-white/10 bg-[#151c29] p-3.5">
                   <div className="flex justify-between text-xs mb-1.5">
-                    <span className="text-slate-300 font-medium">Stage Lyrics Size</span>
-                    <span className="font-mono text-amber-300">{settings.fontSize}px</span>
+                    <span className="text-slate-300 font-medium">
+                      Stage Lyrics Size
+                    </span>
+                    <span className="font-mono text-amber-300">
+                      {settings.fontSize}px
+                    </span>
                   </div>
                   <input
                     type="range"
@@ -787,14 +887,18 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
                     max={48}
                     step={1}
                     value={settings.fontSize}
-                    onChange={(e) => patch({ fontSize: parseInt(e.target.value, 10) })}
+                    onChange={(e) =>
+                      patch({ fontSize: parseInt(e.target.value, 10) })
+                    }
                     className="w-full accent-amber-500"
                   />
                 </div>
 
                 <div className="rounded-xl border border-white/10 bg-[#151c29] p-3.5">
                   <div className="flex justify-between text-xs mb-1.5">
-                    <span className="text-slate-300 font-medium">Chord Size Ratio</span>
+                    <span className="text-slate-300 font-medium">
+                      Chord Size Ratio
+                    </span>
                     <span className="font-mono text-amber-300">
                       {Math.round(settings.chordFontScale * 100)}%
                     </span>
@@ -805,14 +909,18 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
                     max={1.25}
                     step={0.05}
                     value={settings.chordFontScale}
-                    onChange={(e) => patch({ chordFontScale: parseFloat(e.target.value) })}
+                    onChange={(e) =>
+                      patch({ chordFontScale: parseFloat(e.target.value) })
+                    }
                     className="w-full accent-amber-500"
                   />
                 </div>
 
                 <div className="rounded-xl border border-white/10 bg-[#151c29] p-3.5">
                   <div className="flex justify-between text-xs mb-1.5">
-                    <span className="text-slate-300 font-medium">Lyrics Line Spacing</span>
+                    <span className="text-slate-300 font-medium">
+                      Lyrics Line Spacing
+                    </span>
                     <span className="font-mono text-amber-300">
                       {settings.lyricsLineHeight.toFixed(2)}
                     </span>
@@ -823,7 +931,9 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
                     max={2.0}
                     step={0.05}
                     value={settings.lyricsLineHeight}
-                    onChange={(e) => patch({ lyricsLineHeight: parseFloat(e.target.value) })}
+                    onChange={(e) =>
+                      patch({ lyricsLineHeight: parseFloat(e.target.value) })
+                    }
                     className="w-full accent-amber-500"
                   />
                 </div>
@@ -836,9 +946,9 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
                 <div className="flex items-center gap-1.5">
                   {(
                     [
-                      { id: 'compact', label: 'Compact' },
-                      { id: 'normal', label: 'Normal' },
-                      { id: 'relaxed', label: 'Relaxed' },
+                      { id: "compact", label: "Compact" },
+                      { id: "normal", label: "Normal" },
+                      { id: "relaxed", label: "Relaxed" },
                     ] as Array<{ id: SectionSpacing; label: string }>
                   ).map((opt) => (
                     <button
@@ -847,8 +957,8 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
                       onClick={() => patch({ sectionSpacing: opt.id })}
                       className={`rounded-lg px-3 py-1 text-xs font-semibold cursor-pointer ${
                         settings.sectionSpacing === opt.id
-                          ? 'bg-amber-500 text-slate-950'
-                          : 'bg-[#121722] text-slate-300 hover:bg-white/10'
+                          ? "bg-amber-500 text-slate-950"
+                          : "bg-[#121722] text-slate-300 hover:bg-white/10"
                       }`}
                     >
                       {opt.label}
@@ -859,7 +969,7 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
             </div>
           )}
 
-          {tab === 'footswitch' && (
+          {tab === "footswitch" && (
             <div className="rounded-2xl border border-white/10 bg-[#121722] p-5">
               <FootswitchSettingsPanel settings={settings} notify={notify} />
             </div>
@@ -875,14 +985,18 @@ export function SettingsView({ settings, notify }: SettingsViewProps) {
             </div>
             <div
               className={`rounded-2xl border border-white/10 bg-[#151c29] ${
-                settings.compactCards ? 'p-3' : 'p-4'
+                settings.compactCards ? "p-3" : "p-4"
               }`}
             >
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <div className="text-sm font-bold text-white">Συννεφιασμένη Κυριακή</div>
+                  <div className="text-sm font-bold text-white">
+                    Συννεφιασμένη Κυριακή
+                  </div>
                   {settings.showArtistNames && (
-                    <div className="text-xs text-slate-400 mt-0.5">Βασίλης Τσιτσάνης</div>
+                    <div className="text-xs text-slate-400 mt-0.5">
+                      Βασίλης Τσιτσάνης
+                    </div>
                   )}
                 </div>
                 <span className="rounded-lg bg-amber-500/15 border border-amber-400/25 px-2 py-0.5 font-mono text-xs font-bold text-amber-300">

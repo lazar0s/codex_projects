@@ -1,4 +1,5 @@
 import { useDeleteItem } from "../../components/DeleteProvider";
+import { StageReadinessCard } from "../../components/StageReadinessCard";
 import { useEffect, useRef, useState } from "react";
 import {
   Cloud,
@@ -131,10 +132,12 @@ export function BandSyncView({
 
   const handleExportFull = async () => {
     const bundle = await exportDeviceBackup(includeSettings);
+    const nowIso = new Date().toISOString();
     downloadJsonFile(
-      `setlist-studio-backup-${new Date().toISOString().slice(0, 10)}.setlist.json`,
+      `setlist-studio-backup-${nowIso.slice(0, 10)}.setlist.json`,
       bundle,
     );
+    await updateSettings({ lastPersonalBackupAt: nowIso }).catch(() => {});
     notify("Downloaded personal backup (.setlist.json).", "success");
   };
 
@@ -182,6 +185,15 @@ export function BandSyncView({
           </p>
         )}
       </div>
+
+      {/* Stage Readiness Pre-Gig Diagnostic Panel */}
+      <StageReadinessCard
+        songs={songs}
+        setlists={setlists}
+        settings={settings}
+        notify={notify}
+        onTriggerImportFile={() => fileInputRef.current?.click()}
+      />
 
       {/* Sync Engine & Local Storage Status */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -320,7 +332,7 @@ export function BandSyncView({
 
           <div className="pt-3 border-t border-white/8">
             <label className="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
-              Local Greek Lyrics Proxy URL (Optional)
+              Greek Lyrics Proxy URL (Optional — Built in on Cloudflare Pages)
             </label>
             <input
               value={lyricsProxyUrl}
@@ -328,7 +340,7 @@ export function BandSyncView({
               onBlur={() =>
                 void updateSettings({ lyricsProxyUrl: lyricsProxyUrl.trim() })
               }
-              placeholder="Auto (/api/lyrics or http://localhost:3001/api/lyrics)"
+              placeholder="Auto (/api/lyrics on Cloudflare Pages or http://localhost:3001/api/lyrics)"
               className="w-full rounded-xl border border-white/10 bg-[#181f2e] px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-amber-400/60 focus:outline-none"
             />
           </div>

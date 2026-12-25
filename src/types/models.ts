@@ -1,4 +1,4 @@
-export type SyncStatus = 'local' | 'pending' | 'synced' | 'conflict';
+export type SyncStatus = "local" | "pending" | "synced" | "conflict";
 
 export interface SyncMetadata {
   id: string;
@@ -27,7 +27,7 @@ export interface Song extends SyncMetadata {
 
 export interface SetlistSongItem {
   id: string;
-  type: 'song';
+  type: "song";
   songId: string;
   transposeOverride?: number; // relative semitones from song.key
   capoOverride?: number | null; // null/undefined = use song.capo
@@ -36,7 +36,7 @@ export interface SetlistSongItem {
 
 export interface SetlistSectionItem {
   id: string;
-  type: 'section';
+  type: "section";
   label: string;
   durationSec?: number; // optional break duration
 }
@@ -55,7 +55,7 @@ export interface BandMember {
   id: string;
   name: string;
   email: string;
-  role: 'leader' | 'member' | 'viewer';
+  role: "leader" | "member" | "viewer";
   instrument: string;
 }
 
@@ -66,79 +66,73 @@ export interface Band extends SyncMetadata {
   members: BandMember[];
 }
 
-export type EntityType = 'song' | 'setlist' | 'band';
+export type EntityType = "song" | "setlist" | "band";
 
 export interface SyncOutboxEntry {
   id: string;
   entityType: EntityType;
   entityId: string;
-  operation: 'upsert' | 'delete';
+  operation: "upsert" | "delete";
   payloadVersion: number;
   createdAt: string;
   attempts: number;
 }
 
 export type PedalAction =
-  | 'scrollDown'
-  | 'scrollUp'
-  | 'nextSong'
-  | 'prevSong'
-  | 'toggleAutoScroll';
+  "scrollDown" | "scrollUp" | "nextSong" | "prevSong" | "toggleAutoScroll";
 
 export type PedalMapping = Record<PedalAction, string[]>;
 
 export type PedalProfileId =
-  | 'thomann-auto'
-  | 'thomann-mode1'
-  | 'thomann-mode2'
-  | 'thomann-mode3'
-  | 'thomann-mode4'
-  | 'thomann-mode5'
-  | 'custom';
+  | "thomann-auto"
+  | "thomann-mode1"
+  | "thomann-mode2"
+  | "thomann-mode3"
+  | "thomann-mode4"
+  | "thomann-mode5"
+  | "custom";
 
 export type ExtendedPedalAction =
-  | 'smartNext'
-  | 'smartPrev'
-  | 'scrollDown'
-  | 'scrollUp'
-  | 'nextSong'
-  | 'prevSong'
-  | 'toggleAutoScroll'
-  | 'scrollToTop'
-  | 'speedUpScroll'
-  | 'slowDownScroll'
-  | 'toggleChords'
-  | 'toggleHud'
-  | 'none';
+  | "smartNext"
+  | "smartPrev"
+  | "scrollDown"
+  | "scrollUp"
+  | "nextSong"
+  | "prevSong"
+  | "toggleAutoScroll"
+  | "scrollToTop"
+  | "speedUpScroll"
+  | "slowDownScroll"
+  | "toggleChords"
+  | "toggleHud"
+  | "none";
 
 export type PedalEdgeBehavior =
-  | 'two-tap-advance'
-  | 'instant-advance'
-  | 'stop-at-edge';
+  "two-tap-advance" | "instant-advance" | "stop-at-edge";
 
-export type DropMarkerStyle = 'visible' | 'transparent' | 'hidden';
+export type DropMarkerStyle = "visible" | "transparent" | "hidden";
 
-export type StageTheme = 'oled' | 'dark' | 'daylight' | 'match-app';
-export type AccidentalPreference = 'auto' | 'sharps' | 'flats';
+export type StageTheme = "oled" | "dark" | "daylight" | "match-app";
+export type AccidentalPreference = "auto" | "sharps" | "flats";
 
 export type ThemePresetId =
-  | 'midnight'
-  | 'oled'
-  | 'charcoal'
-  | 'nord'
-  | 'forest'
-  | 'paper'
-  | 'sepia'
-  | 'custom';
+  | "midnight"
+  | "oled"
+  | "charcoal"
+  | "nord"
+  | "forest"
+  | "paper"
+  | "sepia"
+  | "custom";
 
-export type UiFontId = 'system' | 'humanist' | 'serif' | 'mono';
-export type SheetFontId = 'sans' | 'serif' | 'mono';
-export type CornerStyle = 'sharp' | 'rounded' | 'soft';
-export type SectionSpacing = 'compact' | 'normal' | 'relaxed';
-export type SaveNavigationBehavior = 'new-only' | 'always' | 'never';
+export type UiFontId = "system" | "humanist" | "serif" | "mono";
+export type SheetFontId = "sans" | "serif" | "mono";
+export type CornerStyle = "sharp" | "rounded" | "soft";
+export type SectionSpacing = "compact" | "normal" | "relaxed";
+export type SaveNavigationBehavior = "new-only" | "always" | "never";
 
 export interface AppSettings {
-  id: 'singleton';
+  id: "singleton";
 
   // Popups, Behavior & App Declutter
   returnToLibraryOnSave: SaveNavigationBehavior;
@@ -219,21 +213,26 @@ export interface AppSettings {
   lyricsProxyUrl?: string;
   lastSyncedAt: string | null;
   activeBandFilter: string; // 'all' | 'personal' | bandId
+
+  // Device-Local Stage Readiness Telemetry (excluded from portable backups)
+  lastPersonalBackupAt?: string | null;
+  lastPedalVerifiedAt?: string | null;
+  lastPedalVerifiedProfile?: string | null;
 }
 
 export const DEFAULT_PEDAL_MAPPING: PedalMapping = {
-  scrollDown: ['ArrowDown', 'PageDown'],
-  scrollUp: ['ArrowUp', 'PageUp'],
-  nextSong: ['ArrowRight', 'Enter'],
-  prevSong: ['ArrowLeft', 'Backspace'],
-  toggleAutoScroll: [' '],
+  scrollDown: ["ArrowDown", "PageDown"],
+  scrollUp: ["ArrowUp", "PageUp"],
+  nextSong: ["ArrowRight", "Enter"],
+  prevSong: ["ArrowLeft", "Backspace"],
+  toggleAutoScroll: [" "],
 };
 
 export const DEFAULT_SETTINGS: AppSettings = {
-  id: 'singleton',
+  id: "singleton",
 
   // Popups, Behavior & App Declutter
-  returnToLibraryOnSave: 'new-only',
+  returnToLibraryOnSave: "new-only",
   showToastPopups: true,
   confirmBeforeDelete: true,
   showHelperText: true,
@@ -255,22 +254,22 @@ export const DEFAULT_SETTINGS: AppSettings = {
   showGigAndSongNotes: true,
   showUpNextCard: true,
   showStageProgressBar: true,
-  dropMarkerStyle: 'visible',
+  dropMarkerStyle: "visible",
 
   // Themes & Custom Colors
-  themePreset: 'midnight',
-  appBgColor: '#0b0e14',
-  appSurfaceColor: '#121722',
-  appTextColor: '#f1f5f9',
-  accentColor: '#f59e0b',
-  chordColor: '#fbbf24',
-  chorusBorderColor: '#fbbf24',
-  stageTheme: 'oled',
+  themePreset: "midnight",
+  appBgColor: "#0b0e14",
+  appSurfaceColor: "#121722",
+  appTextColor: "#f1f5f9",
+  accentColor: "#f59e0b",
+  chordColor: "#fbbf24",
+  chorusBorderColor: "#fbbf24",
+  stageTheme: "oled",
 
   // Typography & Visuals
-  uiFontFamily: 'system',
-  lyricsFontFamily: 'sans',
-  chordFontFamily: 'mono',
+  uiFontFamily: "system",
+  lyricsFontFamily: "sans",
+  chordFontFamily: "mono",
   uiBaseFontSize: 15,
   editorFontSize: 14,
   previewFontSize: 16,
@@ -279,36 +278,41 @@ export const DEFAULT_SETTINGS: AppSettings = {
   chordFontWeight: 700,
   lyricsFontWeight: 400,
   lyricsLineHeight: 1.35,
-  sectionSpacing: 'normal',
-  cornerStyle: 'rounded',
+  sectionSpacing: "normal",
+  cornerStyle: "rounded",
 
   // Music & Stage Controls
   twoColumnStage: false,
-  accidentalPreference: 'auto',
+  accidentalPreference: "auto",
   nashvilleMode: false,
   keepAwake: true,
   visualMetronome: true,
 
   // Bluetooth Footswitch & Thomann Pageturn Engine
-  pedalProfile: 'thomann-auto',
-  pedalLeftAction: 'smartPrev',
-  pedalRightAction: 'smartNext',
-  pedalLeftHoldAction: 'prevSong',
-  pedalRightHoldAction: 'toggleAutoScroll',
+  pedalProfile: "thomann-auto",
+  pedalLeftAction: "smartPrev",
+  pedalRightAction: "smartNext",
+  pedalLeftHoldAction: "prevSong",
+  pedalRightHoldAction: "toggleAutoScroll",
   pedalScrollStepPct: 65,
-  pedalAtEdgeBehavior: 'two-tap-advance',
+  pedalAtEdgeBehavior: "two-tap-advance",
   pedalDebounceMs: 180,
   pedalHoldDurationMs: 500,
   pedalMouseClickMode: false,
   pedalMediaSessionEnabled: true,
   showPedalHudFeedback: true,
-  customLeftPedalKeys: ['PageUp', 'ArrowLeft'],
-  customRightPedalKeys: ['PageDown', 'ArrowRight'],
+  customLeftPedalKeys: ["PageUp", "ArrowLeft"],
+  customRightPedalKeys: ["PageDown", "ArrowRight"],
   pedalMapping: DEFAULT_PEDAL_MAPPING,
 
   // Sync & Proxy
-  syncEndpoint: '',
-  lyricsProxyUrl: '',
+  syncEndpoint: "",
+  lyricsProxyUrl: "",
   lastSyncedAt: null,
-  activeBandFilter: 'all',
+  activeBandFilter: "all",
+
+  // Device-Local Stage Readiness Telemetry
+  lastPersonalBackupAt: null,
+  lastPedalVerifiedAt: null,
+  lastPedalVerifiedProfile: null,
 };
